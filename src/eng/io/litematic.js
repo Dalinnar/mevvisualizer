@@ -21,8 +21,12 @@ export function nbtToPlain(tag) {
   }
   if (typeof tag.getItems === 'function') return tag.getItems().map(nbtToPlain);
   if (Array.isArray(tag.items)) return tag.items.map(nbtToPlain);
+  // deepslate: every tag has getAsNumber/getAsString (a string's number is 0),
+  // so ask the tag what it is first.
+  if (typeof tag.isString === 'function' && tag.isString()) return tag.getAsString();
+  if (typeof tag.isNumber === 'function' && tag.isNumber()) return tag.getAsNumber();
+  if (typeof tag.getAsString === 'function' && typeof tag.getAsNumber !== 'function') return tag.getAsString();
   if (typeof tag.getAsNumber === 'function') return tag.getAsNumber();
-  if (typeof tag.getAsString === 'function') return tag.getAsString();
   if ('value' in tag) return nbtToPlain(tag.value);
   return tag;
 }
@@ -49,6 +53,7 @@ export function loadFromStructureBuilder(engine, builder, offset = [0, 0, 0]) {
     }
   }
   let count = 0;
+  const withBlockEntity = [];
   for (const chunk of builder.chunks.values()) {
     if (!chunk.count) continue;
     const bx = chunk.cx * 16 + dx, by = chunk.cy * 16 + dy, bz = chunk.cz * 16 + dz;
@@ -56,10 +61,15 @@ export function loadFromStructureBuilder(engine, builder, offset = [0, 0, 0]) {
     for (let i = 0; i < 4096; i++) {
       const p = data[i];
       if (!p) continue;
-      level.setStateRaw(bx + (i & 15), by + (i >> 8), bz + ((i >> 4) & 15), map[p]);
+      const x = bx + (i & 15), y = by + (i >> 8), z = bz + ((i >> 4) & 15);
+      level.setStateRaw(x, y, z, map[p]);
+      if (R.hasBlockEntity(map[p])) withBlockEntity.push(new BlockPos(x, y, z));
       count++;
     }
   }
+  // Like a loaded chunk, every block entity exists (and ticks) even when the
+  // schematic saved no tile entity for it; saved data is applied afterwards.
+  for (const pos of withBlockEntity) level.getBlockEntity(pos);
   return count;
 }
 
