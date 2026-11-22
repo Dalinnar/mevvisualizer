@@ -108,9 +108,24 @@ export class Registry {
     this.tags = new Map(Object.entries(data.tags || {}).map(([k, ids]) => [k, new Set(ids)]));
 
     /** @type {Map<string, {name:string, maxStackSize:number, block:any}>} */
+    /** cooking recipes: { smelting|blasting|smoking: { input: [result, count, cookingTime] } } */
+    this.cooking = data.cooking ?? { smelting: {}, blasting: {}, smoking: {} };
     this.items = new Map();
-    for (const [name, maxStackSize, blockId] of data.items || []) {
-      this.items.set(name, { name, maxStackSize, block: blockId >= 0 ? this.blocks[blockId] : null });
+    for (const [name, maxStackSize, blockId, extras = {}] of data.items || []) {
+      // extras (see scripts/eng/gen-blocks.mjs): compost [weight, total], song
+      // [comparatorOutput, lengthInTicks], fuel, brewingFuel (uses), reagent, potionInput, itemTags
+      this.items.set(name, {
+        name, maxStackSize, block: blockId >= 0 ? this.blocks[blockId] : null,
+        compost: extras.compost ?? null,
+        song: extras.song ? { comparatorOutput: extras.song[0], lengthInTicks: extras.song[1] } : null,
+        /** cooking_fuel: { burnTime: [normal, fast], speed: [normal, fast] } or null */
+        fuel: extras.fuel ? { burnTime: [extras.fuel[0], extras.fuel[1]], speed: [extras.fuel[2], extras.fuel[3]] } : null,
+        remainder: extras.remainder ?? null,
+        brewingFuel: extras.brewingFuel ?? 0,
+        reagent: !!extras.reagent,
+        potionInput: !!extras.potionInput,
+        tags: new Set(extras.itemTags ?? []),
+      });
     }
 
     this.AIR = this.byName.get('minecraft:air').defaultStateId;
@@ -213,6 +228,9 @@ export class Registry {
   hasAnalogOutputSignal(state) { return (this.flags[state] & F_ANALOG) !== 0; }
   canBeReplaced(state) { return (this.flags[state] & F_REPLACEABLE) !== 0; }
   isSolid(state) { return (this.flags[state] & F_SOLID) !== 0; }
+  isCollisionShapeFullBlock(state) { return (this.flags[state] & F_FULL_COLLISION) !== 0; }
+  isSolidRender(state) { return (this.flags[state] & F_SOLID_RENDER) !== 0; }
+  isRandomlyTicking(state) { return (this.flags[state] & F_RANDOM_TICKING) !== 0; }
   hasFluid(state) { return (this.flags[state] & F_HAS_FLUID) !== 0; }
   /** Static signal-source flag from the dump. Use Block.isSignalSource for the live value. */
   staticSignalSource(state) { return (this.flags[state] & F_SIGNAL_SOURCE) !== 0; }
