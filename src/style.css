@@ -1374,3 +1374,28 @@ button:disabled {
   border-color: var(--accent);
   background: var(--accent-subtle);
 }
+
+/* ── Redstone simulation panel ── */
+.sim-badge {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  border: 1px solid var(--accent-dim);
+  border-radius: 99px;
+  padding: 0 6px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.sim-controls { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.sim-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+.sim-buttons button { flex: 1 1 auto; }
+.sim-tps { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 12px; }
+.sim-tps input { width: 70px; }
+.sim-last-step { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; color: var(--text-secondary); word-break: break-all; }
+
+/* The stacking "Selected" box also turns on region click-selection. */
+#manual-selected.empty { cursor: pointer; }
+.sim-origin { display: flex; align-items: center; gap: 4px; color: var(--text-secondary); font-size: 12px; }
+.sim-origin span { margin-right: 2px; white-space: nowrap; }
+.sim-origin input { width: 0; flex: 1 1 0; min-width: 0; }

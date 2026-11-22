@@ -88,41 +88,21 @@ export class ChunkMesher {
     this.totalQuads = 0;
 
     // Per palette entry: render state, culling flags and template cache.
-    const nameIds = new Map();
-    this.info = builder.palette.map(entry => {
-      if (!entry) return null;
-      const state = new BlockState(entry.Name, { ...(entry.Properties || {}) });
-      const flags = resources.getBlockFlags(state.getName()) || {};
-      let nameId = nameIds.get(entry.Name);
-      if (nameId === undefined) { nameId = nameIds.size; nameIds.set(entry.Name, nameId); }
-      return {
-        state,
-        nameId,
-        opaque: !!flags.opaque,
-        selfCull: !!flags.self_culling,
-        transparent: !!flags.semi_transparent,
-        waterlogged: state.isWaterlogged(),
-        templates: new Array(64),
-      };
-    });
+    this.nameIds = new Map();
+    this.info = [];
+    this.syncPalette();
 
     // Render chunks (32^3) covering every non-empty storage chunk.
     const shift = R_BITS - CHUNK_BITS;
     this.renderChunks = new Map();
+    this.renderChunkList = [];
     for (const c of builder.chunks.values()) {
-      if (!c.count) continue;
-      const rx = c.cx >> shift, ry = c.cy >> shift, rz = c.cz >> shift;
-      const key = `${rx},${ry},${rz}`;
-      if (this.renderChunks.has(key)) continue;
-      const x0 = rx * R, y0 = ry * R, z0 = rz * R;
-      this.renderChunks.set(key, {
-        key, rx, ry, rz, x0, y0, z0, y1: y0 + R - 1,
-        center: [x0 + R / 2 - this.origin[0], y0 + R / 2 - this.origin[1], z0 + R / 2 - this.origin[2]],
-      });
+      if (c.count) this.ensureRenderChunk(c.cx >> shift, c.cy >> shift, c.cz >> shift);
     }
-    this.renderChunkList = [...this.renderChunks.values()];
     // Unfiltered mesh per render chunk, shared by every view.
     this.full = new Map();
+    // Outdated meshes still drawn while their replacement is being built.
+    this.staleFull = new Map();
 
     this.scratch = new Uint16Array(P * P * P);
     this.outOpaque = new FloatOut();
@@ -131,6 +111,84 @@ export class ChunkMesher {
 
   get chunkCount() {
     return this.renderChunkList.length;
+  }
+
+  // Adds render info for palette entries the builder gained since the last
+  // call (a simulation can introduce new block states at any time).
+  syncPalette() {
+    const palette = this.builder.palette;
+    for (let p = this.info.length; p < palette.length; p++) {
+      const entry = palette[p];
+      if (!entry) { this.info.push(null); continue; }
+      const state = new BlockState(entry.Name, { ...(entry.Properties || {}) });
+      const flags = this.resources.getBlockFlags(state.getName()) || {};
+      let nameId = this.nameIds.get(entry.Name);
+      if (nameId === undefined) { nameId = this.nameIds.size; this.nameIds.set(entry.Name, nameId); }
+      this.info.push({
+        state,
+        nameId,
+        opaque: !!flags.opaque,
+        selfCull: !!flags.self_culling,
+        transparent: !!flags.semi_transparent,
+        waterlogged: state.isWaterlogged(),
+        templates: new Array(64),
+      });
+    }
+  }
+
+  ensureRenderChunk(rx, ry, rz) {
+    const key = `${rx},${ry},${rz}`;
+    let rc = this.renderChunks.get(key);
+    if (rc) return rc;
+    const x0 = rx * R, y0 = ry * R, z0 = rz * R;
+    rc = {
+      key, rx, ry, rz, x0, y0, z0, y1: y0 + R - 1,
+      center: [x0 + R / 2 - this.origin[0], y0 + R / 2 - this.origin[1], z0 + R / 2 - this.origin[2]],
+    };
+    this.renderChunks.set(key, rc);
+    this.renderChunkList.push(rc);
+    return rc;
+  }
+
+  // Render-chunk keys whose mesh depends on world block (x, y, z): its own
+  // chunk, plus the neighbor chunk across a face when the block sits on the
+  // border (face culling looks one block outside the chunk).
+  affectedRenderChunkKeys(x, y, z, out = new Set()) {
+    const rx = x >> R_BITS, ry = y >> R_BITS, rz = z >> R_BITS;
+    this.ensureRenderChunk(rx, ry, rz);
+    out.add(`${rx},${ry},${rz}`);
+    const lx = x & (R - 1), ly = y & (R - 1), lz = z & (R - 1);
+    const add = (ax, ay, az) => {
+      const key = `${ax},${ay},${az}`;
+      if (this.renderChunks.has(key)) out.add(key);
+    };
+    if (lx === 0) add(rx - 1, ry, rz);
+    if (lx === R - 1) add(rx + 1, ry, rz);
+    if (ly === 0) add(rx, ry - 1, rz);
+    if (ly === R - 1) add(rx, ry + 1, rz);
+    if (lz === 0) add(rx, ry, rz - 1);
+    if (lz === R - 1) add(rx, ry, rz + 1);
+    return out;
+  }
+
+  // Marks the meshes of the given render chunks (shared full cache and every
+  // view's partial cache) as stale: collect() rebuilds them, and keeps drawing
+  // the old mesh until the new one exists, so live updates don't flicker.
+  invalidateRenderChunks(keys, views) {
+    const retire = (cache, stale, key) => {
+      const m = cache.get(key);
+      if (!m) return;
+      cache.delete(key);
+      const older = stale.get(key);
+      if (older) this.freeMesh(older);
+      stale.set(key, m);
+      return m;
+    };
+    for (const key of keys) {
+      const m = retire(this.full, this.staleFull, key);
+      if (m) this.totalQuads -= m.quads;
+      for (const v of views) retire(v.partial, v.stalePartial, key);
+    }
   }
 
   getTemplate(p, mask) {
@@ -305,8 +363,9 @@ export class ChunkMesher {
       total++;
       const isFull = rc.y0 - 1 >= loEff && rc.y1 + 1 <= hiEff;
       const m = isFull ? this.full.get(rc.key) : view.partial.get(rc.key);
-      if (m) { opaque.push(...m.opaque); transparent.push(...m.transparent); }
-      else missing.push({ rc, isFull });
+      if (m) { opaque.push(...m.opaque); transparent.push(...m.transparent); continue; }
+      const stale = isFull ? this.staleFull.get(rc.key) : view.stalePartial.get(rc.key);
+      missing.push({ rc, isFull, stale });
     }
 
     if (missing.length && budgetMs > 0) {
@@ -320,10 +379,14 @@ export class ChunkMesher {
         const start = performance.now();
         let built = 0;
         while (built < missing.length && performance.now() - start < allowed) {
-          const { rc, isFull } = missing[built++];
+          const { rc, isFull, stale } = missing[built++];
           const m = isFull ? this.buildChunk(rc, -Infinity, Infinity) : this.buildChunk(rc, lo, hi);
           if (isFull) { this.full.set(rc.key, m); this.totalQuads += m.quads; }
           else view.partial.set(rc.key, m);
+          if (stale) {
+            this.freeMesh(stale);
+            (isFull ? this.staleFull : view.stalePartial).delete(rc.key);
+          }
           opaque.push(...m.opaque);
           transparent.push(...m.transparent);
         }
@@ -331,7 +394,52 @@ export class ChunkMesher {
         missing.splice(0, built);
       }
     }
-    return { opaque, transparent, missing: missing.length, total };
+    // Chunks still waiting for a rebuild keep showing their previous mesh.
+    let rebuilding = 0;
+    for (const { stale } of missing) {
+      if (stale) { opaque.push(...stale.opaque); transparent.push(...stale.transparent); rebuilding++; }
+    }
+    return { opaque, transparent, missing: missing.length, rebuilding, total };
+  }
+
+  // Blocks drawn outside the chunk meshes, at fractional positions (e.g.
+  // blocks moved by pistons). `blocks` is [{ p, x, y, z }] with p a builder
+  // palette index and x/y/z world coordinates (may be fractional). Rebuilt
+  // into one small buffer whenever the list changes.
+  setDynamicBlocks(blocks) {
+    if (this.disposed) return;
+    this.syncPalette();
+    const gl = this.gl;
+    const out = this.dynOut ??= { opaque: new FloatOut(), transparent: new FloatOut() };
+    out.opaque.reset(); out.transparent.reset();
+    const [ox, oy, oz] = this.origin;
+    for (const { p, x, y, z } of blocks) {
+      if (!p || !this.info[p]) continue;
+      const t = this.getTemplate(p, 0);
+      if (!t.quads) continue;
+      const o = t.transparent ? out.transparent : out.opaque;
+      const n = t.quads * FPQ;
+      o.reserve(n);
+      const dst = o.data;
+      const base = o.length;
+      dst.set(t.data, base);
+      const lx = x - ox, ly = y - oy, lz = z - oz;
+      for (let v = 0; v < n; v += FPV) {
+        dst[base + v] += lx; dst[base + v + 1] += ly; dst[base + v + 2] += lz;
+      }
+      o.length = base + n;
+    }
+    const upload = (fo, key) => {
+      const quads = Math.min(fo.length / FPQ, this.maxQuadsPerPiece);
+      if (!quads) return [];
+      this.dynBuffers ??= {};
+      const vbo = this.dynBuffers[key] ??= gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, fo.data.subarray(0, quads * FPQ), gl.DYNAMIC_DRAW);
+      this.ensureIndexCapacity(quads);
+      return [{ vbo, quads }];
+    };
+    this.dynamic = { opaque: upload(out.opaque, 'opaque'), transparent: upload(out.transparent, 'transparent'), blocks };
   }
 
   // Draws a list of pieces with the renderer's active (block) shader.
@@ -362,6 +470,12 @@ export class ChunkMesher {
   dispose() {
     for (const m of this.full.values()) this.freeMesh(m);
     this.full.clear();
+    for (const m of this.staleFull.values()) this.freeMesh(m);
+    this.staleFull.clear();
+    for (const vbo of Object.values(this.dynBuffers || {})) this.gl.deleteBuffer(vbo);
+    this.dynBuffers = null;
+    this.dynamic = null;
+    this.disposed = true;
     if (this.indexBuffer) this.gl.deleteBuffer(this.indexBuffer);
     this.indexBuffer = null;
     this.indexQuads = 0;
@@ -376,6 +490,7 @@ export class MeshView {
     this.lo = -Infinity;
     this.hi = Infinity;
     this.partial = new Map();
+    this.stalePartial = new Map();
   }
 
   setYRange(lo, hi) {
@@ -388,6 +503,8 @@ export class MeshView {
   clearPartial() {
     for (const m of this.partial.values()) this.mesher.freeMesh(m);
     this.partial.clear();
+    for (const m of this.stalePartial.values()) this.mesher.freeMesh(m);
+    this.stalePartial.clear();
   }
 
   dispose() {
@@ -420,6 +537,20 @@ export class FastStructureRenderer extends StructureRenderer {
     this.mesher.focus = center;
   }
 
+  /** Blocks drawn at fractional positions on top of the chunk meshes (see ChunkMesher.setDynamicBlocks). */
+  setDynamicBlocks(blocks) {
+    this.mesher.setDynamicBlocks(blocks);
+  }
+
+  // Call after changing blocks in the builder (e.g. from the redstone
+  // simulation): positions are world coordinates [[x, y, z], ...].
+  invalidateBlocks(positions) {
+    this.mesher.syncPalette();
+    const keys = new Set();
+    for (const [x, y, z] of positions) this.mesher.affectedRenderChunkKeys(x, y, z, keys);
+    this.mesher.invalidateRenderChunks(keys, this.views);
+  }
+
   // Draws `view` (the main view by default). Returns { missing, total }
   // render chunks, so the caller can keep redrawing until missing is 0.
   drawStructure(viewMatrix, view = this.mainView) {
@@ -427,8 +558,11 @@ export class FastStructureRenderer extends StructureRenderer {
     this.setTexture(this.atlasTexture, this.resources.getPixelSize?.());
     this.prepareDraw(viewMatrix);
     const res = this.mesher.collect(view, this.budgetMs);
+    const dyn = view === this.mainView ? this.mesher.dynamic : null;
     this.mesher.drawPieces(this, res.opaque);
+    if (dyn) this.mesher.drawPieces(this, dyn.opaque);
     this.mesher.drawPieces(this, res.transparent);
+    if (dyn) this.mesher.drawPieces(this, dyn.transparent);
     this.lastStats = res;
     return res;
   }

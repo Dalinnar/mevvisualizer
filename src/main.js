@@ -5,6 +5,7 @@ import { StructureBuilder } from './structure.js';
 import { openMaterialsDialog, loadItemCatalog, computeMaterialsFromCounts, decorateMaterials, materialIconStyle, describeStacks } from './materials.js';
 import { DoubleRangeSlider } from './slider.js';
 import { FastStructureRenderer } from './chunkMesher.js';
+import { SimBridge } from './sim/SimBridge.js';
 const { Mesh, Quad, Vertex, Vector, ShaderProgram } = deepslate;
 const { mat4: mat4Pick, vec4: vec4Pick } = glMatrix;
 import { localToWorld, nbtNum, cloneRegionWithPosition } from './validate.js';
@@ -137,6 +138,38 @@ function rayIntersectsAABB(origin, dir, min, max) {
     if (tmin > tmax) return null;
   }
   return tmax < 0 ? null : Math.max(tmin, 0);
+}
+
+// First non-empty block along a click ray (voxel DDA). The ray is in the
+// renderer's local space (world minus `origin`); only blocks with world Y in
+// [lo, hi] count, so hidden layers can't be clicked. Returns world coords.
+function pickBlockAt(canvas, clientX, clientY, viewMatrix, projMatrix, builder, origin, lo, hi) {
+  if (!viewMatrix) return null;
+  const { origin: o, dir } = screenPointToRay(canvas, clientX, clientY, viewMatrix, projMatrix);
+  const b = builder.getActualBounds();
+  const min = [b.minX - origin[0], b.minY - origin[1], b.minZ - origin[2]];
+  const max = [b.maxX - origin[0] + 1, b.maxY - origin[1] + 1, b.maxZ - origin[2] + 1];
+  const t0 = rayIntersectsAABB(o, dir, min, max);
+  if (t0 === null) return null;
+  const p = [o[0] + dir[0] * (t0 + 1e-4), o[1] + dir[1] * (t0 + 1e-4), o[2] + dir[2] * (t0 + 1e-4)];
+  const cell = p.map(Math.floor);
+  const step = dir.map(d => (d > 0 ? 1 : -1));
+  const tDelta = dir.map(d => (Math.abs(d) < 1e-12 ? Infinity : Math.abs(1 / d)));
+  const tMax = dir.map((d, i) => {
+    if (Math.abs(d) < 1e-12) return Infinity;
+    const next = d > 0 ? cell[i] + 1 : cell[i];
+    return (next - p[i]) / d;
+  });
+  const maxSteps = (max[0] - min[0]) + (max[1] - min[1]) + (max[2] - min[2]) + 3;
+  for (let s = 0; s < maxSteps; s++) {
+    const wx = cell[0] + origin[0], wy = cell[1] + origin[1], wz = cell[2] + origin[2];
+    if (wy >= lo && wy <= hi && builder.getBlock(wx, wy, wz)) return [wx, wy, wz];
+    const axis = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : (tMax[1] < tMax[2] ? 1 : 2);
+    cell[axis] += step[axis];
+    tMax[axis] += tDelta[axis];
+    if (cell[axis] < min[axis] - 1 || cell[axis] > max[axis]) return null;
+  }
+  return null;
 }
 
 // Finds the name of the region whose box is closest along the ray cast from
@@ -292,7 +325,10 @@ async function init() {
     // True while the "C" clone GUI overlay is open. Kept separate from the
     // GUI element's own visibility so the keydown handler can toggle it
     // without querying the DOM every keystroke.
-    cloneGuiOpen = false;
+    cloneGuiOpen = false,
+    // Redstone simulation (src/eng via src/sim) for the structure on screen,
+    // and the Regions compound it was built from.
+    simBridge = null, currentRegions = null;
 
   // Shows/hides every panel section that only makes sense once a litematic
   // is loaded (region editing, stacking, size).
@@ -1090,7 +1126,9 @@ async function init() {
   // which cluster they add to, the Copy button and the 3D highlights.
   function updateManualStatus() {
     const sel = selectedRegionName;
-    document.getElementById('manual-selected-name').textContent = sel || 'click a region in the 3D view';
+    const canSelect = document.getElementById('toggle-region-select')?.checked;
+    document.getElementById('manual-selected-name').textContent = sel
+      || (canSelect ? 'click a region in the 3D view' : 'click here, then click a region in the 3D view');
     document.getElementById('manual-selected').classList.toggle('empty', !sel);
 
     const target = clusterName(clusters.length ? activeCluster : 0);
@@ -1303,6 +1341,8 @@ async function init() {
 
   async function buildAndRender(builder, regions, w, h, d) {
     const generation = ++buildGeneration;
+    // A rebuilt structure (new file, stacking, region edits) starts unsimulated.
+    stopSimulation();
     const regionNames = Array.from(regions.keys());
     for (let i = 0; i < regionNames.length; i++) {
       const label = `Processing region ${i + 1}/${regionNames.length}`;
@@ -1359,6 +1399,8 @@ async function init() {
     currentBuilder = builder;
     currentStructure = null;
     currentRenderer = renderer;
+    currentRegions = regions;
+    document.getElementById('sim-section').style.display = '';
 
     // Built once here (not inside the render callback), so region boxes are
     // reused across every frame instead of being rebuilt each render.
@@ -1369,7 +1411,7 @@ async function init() {
 
     currentCamera = new InteractiveCanvas(canvas, view => {
       renderer.setFocus(currentCamera ? currentCamera.center : center);
-      let { missing, total } = renderer.drawStructure(view);
+      let { missing, total, rebuilding = 0 } = renderer.drawStructure(view);
       if (tutorial.active && ghostVisible && ghostView) {
         // Layers below, semi-translucent: a depth-only pass first so only the
         // nearest ghost surface shows, then a color pass that mixes it with
@@ -1382,12 +1424,17 @@ async function init() {
         renderer.drawStructure(view, ghostView);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         missing += ghost.missing;
+        rebuilding += ghost.rebuilding || 0;
         total += ghost.total;
       }
       // Keep drawing frames until every chunk in view has been meshed.
+      // Chunks only being rebuilt after a live (simulation) change still show
+      // their previous mesh, so they don't count as loading progress.
       if (missing > 0) {
-        progressDisplay.style.display = 'block';
-        progressDisplay.textContent = `Building meshes... ${Math.floor(100 * (total - missing) / Math.max(1, total))}%`;
+        if (missing > rebuilding) {
+          progressDisplay.style.display = 'block';
+          progressDisplay.textContent = `Building meshes... ${Math.floor(100 * (total - missing) / Math.max(1, total))}%`;
+        }
         currentCamera?.redraw();
       } else if (pendingReadySignal) {
         pendingReadySignal = false;
@@ -1434,6 +1481,12 @@ async function init() {
         gl.enable(gl.CULL_FACE);
       }
     }, prevCameraState ? prevCameraState.center : center, prevCameraState ? prevCameraState.viewDist : fitViewDist, (clientX, clientY, viewMatrix) => {
+      // While simulating, a click uses the block under it (lever, button, …)
+      // and never selects regions.
+      if (simBridge) { simClick(clientX, clientY, viewMatrix); return; }
+      // Region selection by click is opt-in (View > Select regions by clicking),
+      // so ordinary clicks don't keep selecting (e.g. the only region).
+      if (!document.getElementById('toggle-region-select')?.checked) return;
       const boundsByRegion = currentBuilder.getRegionBoundsLocal();
       const regionName = pickRegionAt(canvas, clientX, clientY, viewMatrix, getActiveProjMatrix(), boundsByRegion);
       selectRegion(regionName);
@@ -1690,6 +1743,125 @@ async function init() {
   document.getElementById('clone-confirm').addEventListener('click', () => performClone());
   document.getElementById('clone-cancel').addEventListener('click', () => closeCloneGui());
 
+  // ── Redstone simulation ────────────────────────────────────────────────────
+  const simEls = {
+    enable: document.getElementById('sim-enable'),
+    controls: document.getElementById('sim-controls'),
+    play: document.getElementById('sim-play'),
+    step: document.getElementById('sim-step'),
+    micro: document.getElementById('sim-micro'),
+    tps: document.getElementById('sim-tps'),
+    status: document.getElementById('sim-status'),
+    lastStep: document.getElementById('sim-last-step'),
+    loadInfo: document.getElementById('sim-load-info'),
+    origin: ['x', 'y', 'z'].map(a => document.getElementById(`sim-origin-${a}`)),
+    reset: document.getElementById('sim-reset'),
+  };
+  const simOrigin = () => simEls.origin.map(i => Math.trunc(Number(i.value)) || 0);
+
+  function describeStep(s) {
+    if (!s) return '';
+    const at = s.pos ? ` @ ${s.pos.x} ${s.pos.y} ${s.pos.z}` : '';
+    const name = s.block ? ` ${s.block.replace('minecraft:', '')}` : '';
+    switch (s.phase) {
+      case 'start': return `tick ${s.time} started`;
+      case 'blockTick': return `scheduled tick${name}${at} (priority ${s.priority})`;
+      case 'blockTicksDone': return 'scheduled ticks done';
+      case 'blockEvent': return `block event${name}${at} (${s.b0}, ${s.b1})`;
+      case 'blockEventsDone': return 'block events done';
+      case 'blockEntitiesDone': return 'block entities done';
+      case 'end': return `tick ${s.time} finished`;
+      default: return s.phase;
+    }
+  }
+
+  function renderSimStatus(st) {
+    simEls.play.textContent = st.playing ? '⏸ Pause' : '▶ Play';
+    simEls.play.classList.toggle('active', st.playing);
+    simEls.status.textContent = `Game tick ${st.gameTime}${st.midTick ? ' (mid-tick)' : ''} · ${st.pendingTicks} scheduled`;
+    simEls.lastStep.textContent = describeStep(st.lastStep);
+  }
+
+  async function startSimulation() {
+    if (!currentBuilder || !currentRenderer) return;
+    simEls.status.textContent = 'Loading engine…';
+    simEls.controls.style.display = '';
+    try {
+      const bridge = await SimBridge.create(currentBuilder, currentRegions, currentRenderer, () => currentCamera?.redraw(), simOrigin());
+      // The structure may have been rebuilt or the toggle flipped while loading.
+      if (!simEls.enable.checked || bridge.builder !== currentBuilder) { bridge.dispose(); return; }
+      simBridge = bridge;
+      if (selectedRegionName) selectRegion(null); // clicks now use blocks, not regions
+      // For headless drivers and the console, like window.mevRenderer.
+      window.mevSim = simBridge;
+      simBridge.setTps(Number(simEls.tps.value) || 20);
+      simBridge.onStatus = renderSimStatus;
+      const { blockEntities, ticks, unknown } = simBridge.loadInfo;
+      const parts = [`Loaded ${blockEntities} block entities, ${ticks} pending ticks.`];
+      if (unknown.length) parts.push(`Unknown blocks (treated as air): ${unknown.map(([n]) => n.replace('minecraft:', '')).join(', ')}`);
+      simEls.loadInfo.textContent = parts.join(' ');
+      simBridge.status();
+    } catch (e) {
+      console.error('[sim] failed to start', e);
+      simEls.status.textContent = `Simulation failed to start: ${e.message}`;
+      simEls.enable.checked = false;
+    }
+  }
+
+  // Reads the DOM directly: buildAndRender may call this before simEls exists.
+  function stopSimulation() {
+    simBridge?.dispose();
+    simBridge = null;
+    window.mevSim = null;
+    const enable = document.getElementById('sim-enable');
+    if (enable) enable.checked = false;
+    const controls = document.getElementById('sim-controls');
+    if (controls) controls.style.display = 'none';
+    const info = document.getElementById('sim-load-info');
+    if (info) info.textContent = '';
+  }
+
+  // Click in the 3D view while simulating: use the clicked block if it reacts.
+  function simClick(clientX, clientY, viewMatrix) {
+    const view = currentRenderer.mainView;
+    const hit = pickBlockAt(canvas, clientX, clientY, viewMatrix, getActiveProjMatrix(),
+      currentBuilder, currentRenderer.mesher.origin, view.lo, view.hi);
+    if (!hit || !simBridge.isUsable(...hit)) return false;
+    simBridge.use(...hit);
+    return true;
+  }
+
+  simEls.enable.addEventListener('change', () => {
+    if (simEls.enable.checked) startSimulation();
+    else stopSimulation();
+  });
+  simEls.play.addEventListener('click', () => {
+    if (!simBridge) return;
+    simBridge.playing ? simBridge.pause() : simBridge.play();
+  });
+  simEls.step.addEventListener('click', () => { simBridge?.pause(); simBridge?.stepTick(); });
+  simEls.micro.addEventListener('click', () => { simBridge?.pause(); simBridge?.stepMicro(); });
+  simEls.tps.addEventListener('change', () => simBridge?.setTps(Number(simEls.tps.value) || 20));
+  // Restart the simulation from the schematic's own blocks (the simulation
+  // edits the builder in place, so the structure is rebuilt first).
+  async function resetSimulation() {
+    if (!simBridge) return;
+    await rerenderCurrentRegions(); // buildAndRender stops the simulation
+    simEls.enable.checked = true;
+    await startSimulation();
+  }
+  simEls.reset.addEventListener('click', resetSimulation);
+  // A new world position is a different (locational) world: restart.
+  for (const input of simEls.origin) input.addEventListener('change', resetSimulation);
+  document.addEventListener('keydown', e => {
+    if (!simBridge) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'p' || e.key === 'P') { e.preventDefault(); simEls.play.click(); }
+    else if (e.key === '.') { e.preventDefault(); simEls.step.click(); }
+    else if (e.key === ',') { e.preventDefault(); simEls.micro.click(); }
+  });
+
   // ── Orthographic view toolbar ──────────────────────────────────────────────
   function canvasAspect() {
     return (canvas.clientWidth || canvas.width || 1) / (canvas.clientHeight || canvas.height || 1);
@@ -1761,6 +1933,9 @@ async function init() {
     updateSaveEditsButton();
     closeCloneGui();
     showRegionEditControls(false);
+    stopSimulation();
+    currentRegions = null;
+    document.getElementById('sim-section').style.display = 'none';
     placeSizeSectionAtTop(false);
     renderClusterList();
     updateManualStatus();
@@ -1822,6 +1997,24 @@ async function init() {
     showRegionBoxes = e.target.checked;
     currentCamera?.redraw(); // force re-render
   });
+
+  // Region click-selection: off by default. Turning it off drops the current
+  // selection; opening "Edit regions" or clicking the stacking "Selected" box
+  // turns it on, since both are used by clicking regions.
+  const regionSelectToggle = document.getElementById('toggle-region-select');
+  function setRegionSelect(on) {
+    if (regionSelectToggle.checked === on) return;
+    regionSelectToggle.checked = on;
+    regionSelectToggle.dispatchEvent(new Event('change'));
+  }
+  regionSelectToggle.addEventListener('change', () => {
+    if (!regionSelectToggle.checked && selectedRegionName) selectRegion(null);
+    else updateManualStatus();
+  });
+  document.getElementById('region-edit-controls').addEventListener('toggle', e => {
+    if (e.currentTarget.open) setRegionSelect(true);
+  });
+  document.getElementById('manual-selected').addEventListener('click', () => setRegionSelect(true));
 
   document.getElementById('toggle-cluster-highlight').addEventListener('change', (e) => {
     showClusterHighlight = e.target.checked;

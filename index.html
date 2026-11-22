@@ -115,6 +115,39 @@
           </div>
         </details>
 
+        <!-- ── Redstone simulation ── -->
+        <details class="panel-section" id="sim-section" style="display:none;">
+          <summary class="section-title">Redstone simulation <span class="sim-badge">beta</span></summary>
+          <div class="section-body">
+            <label class="switch-row">
+              <input type="checkbox" id="sim-enable">
+              <span class="switch"></span>
+              Simulate (Java 26.3 rules)
+            </label>
+            <div id="sim-controls" class="sim-controls" style="display:none;">
+              <div class="sim-buttons">
+                <button id="sim-play" title="Run / pause (P)">▶ Play</button>
+                <button id="sim-step" title="Advance one game tick (.)">+1 tick</button>
+                <button id="sim-micro" title="Advance one microstep: a phase, a scheduled tick or a block event (,)">+1 step</button>
+                <button id="sim-reset" title="Back to the schematic as loaded">⟲ Reset</button>
+              </div>
+              <label class="sim-tps">Speed
+                <input id="sim-tps" type="number" min="0.5" max="1000" step="0.5" value="20"> tps
+              </label>
+              <div class="sim-origin" title="Redstone dust is locational: its update order depends on the absolute world position. Enter the Litematica placement origin of the build to simulate it exactly as it behaves there.">
+                <span>World position</span>
+                <input id="sim-origin-x" type="number" step="1" value="0" aria-label="World X">
+                <input id="sim-origin-y" type="number" step="1" value="0" aria-label="World Y">
+                <input id="sim-origin-z" type="number" step="1" value="0" aria-label="World Z">
+              </div>
+              <div id="sim-status" class="status-line"></div>
+              <div id="sim-last-step" class="status-line sim-last-step"></div>
+              <p class="hint">Click levers, buttons, repeaters, comparators and note blocks in the 3D view to use them.</p>
+              <div id="sim-load-info" class="status-line"></div>
+            </div>
+          </div>
+        </details>
+
         <!-- ── View ── -->
         <details class="panel-section">
           <summary class="section-title">View</summary>
@@ -128,6 +161,11 @@
               <input type="checkbox" id="toggle-region-boxes" checked>
               <span class="switch"></span>
               Region boxes
+            </label>
+            <label class="switch-row" title="Click a region in the 3D view to select it (for Edit regions and Stacking). Turns on by itself when you open Edit regions.">
+              <input type="checkbox" id="toggle-region-select">
+              <span class="switch"></span>
+              Select regions by clicking
             </label>
             <label class="switch-row" title="Tint cluster regions: Region red, Step green, Cap blue">
               <input type="checkbox" id="toggle-cluster-highlight">

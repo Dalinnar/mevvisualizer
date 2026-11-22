@@ -1,0 +1,253 @@
+// Connects the redstone engine (src/eng, DOM-free) to the viewer.
+//
+// The engine owns the simulated world. After every batch of ticks the bridge
+// copies the changed blocks into the renderer's StructureBuilder and marks the
+// affected render chunks for rebuilding, then asks the camera for a redraw.
+
+import { Engine } from '../eng/Engine.js';
+import { loadFromStructureBuilder, loadRegionExtras } from '../eng/io/litematic.js';
+import { PistonMovingBlockEntity } from '../eng/blockentity/PistonMovingBlockEntity.js';
+
+const num = tag => Number(tag?.value ?? tag);
+
+/** World position of a litematic region's minimum corner (negative sizes grow toward -axis). */
+function regionOrigin(region) {
+  const size = region.get('Size'), pos = region.get('Position');
+  const o = [];
+  for (const axis of ['x', 'y', 'z']) {
+    const s = num(size.get(axis)), p = num(pos.get(axis));
+    o.push(p + (s >= 0 ? 0 : s + 1));
+  }
+  return o;
+}
+
+let enginePromise = null;
+/** Loads the engine data once per page; each structure gets a fresh Engine on the same registry. */
+async function newEngine() {
+  enginePromise ??= Engine.load();
+  const base = await enginePromise;
+  return new Engine(base.registry);
+}
+
+export class SimBridge {
+  /**
+   * @param {import('../structure.js').StructureBuilder} builder
+   * @param {any} regions deepslate NbtCompound of the litematic's Regions (or null)
+   * @param {any} renderer FastStructureRenderer
+   * @param {() => void} redraw
+   */
+  static async create(builder, regions, renderer, redraw, offset = [0, 0, 0]) {
+    const engine = await newEngine();
+    // Simulated world position = schematic position + offset (the Litematica
+    // placement origin). Dust update order depends on absolute coordinates.
+    const [ox, oy, oz] = offset;
+    loadFromStructureBuilder(engine, builder, offset);
+    let blockEntities = 0, ticks = 0;
+    if (regions) {
+      for (const name of regions.keys()) {
+        const region = regions.get(name);
+        try {
+          const [rx, ry, rz] = regionOrigin(region);
+          const r = loadRegionExtras(engine, region, [rx + ox, ry + oy, rz + oz]);
+          blockEntities += r.blockEntities;
+          ticks += r.ticks;
+        } catch (e) {
+          console.warn(`[sim] could not read tile entities / ticks of region ${name}`, e);
+        }
+      }
+    }
+    engine.drainChanges(); // loading is not a change
+    const bridge = new SimBridge(engine, builder, renderer, redraw, offset);
+    // B36 blocks saved mid-move: hide the static cell, draw the moving block.
+    const b36 = [];
+    for (const be of engine.level.blockEntitiesOf(PistonMovingBlockEntity)) {
+      builder.setBlockAt(be.pos.x - ox, be.pos.y - oy, be.pos.z - oz, 0);
+      b36.push([be.pos.x - ox, be.pos.y - oy, be.pos.z - oz]);
+    }
+    if (b36.length) renderer.invalidateBlocks(b36);
+    bridge.updateMovingBlocks();
+    bridge.loadInfo = { blockEntities, ticks, unknown: [...engine.unknownBlocks.entries()] };
+    return bridge;
+  }
+
+  constructor(engine, builder, renderer, redraw, offset = [0, 0, 0]) {
+    this.engine = engine;
+    /** engine coordinates = builder coordinates + offset */
+    this.offset = offset;
+    this.builder = builder;
+    this.renderer = renderer;
+    this.redraw = redraw;
+    this.tps = 20;
+    this.playing = false;
+    this.lastStep = null;
+    this.onStatus = null;
+    this._raf = null;
+    this._acc = 0;
+    this._last = 0;
+    /** engine state id -> builder palette index */
+    this.paletteOf = new Map();
+    this.movingCount = 0;
+  }
+
+  // ---- controls ---------------------------------------------------------------
+
+  play() {
+    if (this.playing) return;
+    this.playing = true;
+    this._acc = 0;
+    this._last = performance.now();
+    const frame = now => {
+      if (!this.playing) return;
+      this._acc += (now - this._last) * this.tps / 1000;
+      this._last = now;
+      const start = performance.now();
+      let n = 0;
+      // Run the ticks that are due, within a time budget so the page stays responsive.
+      while (this._acc >= 1 && performance.now() - start < 12) {
+        this.engine.tick();
+        this._acc -= 1;
+        n++;
+      }
+      if (this._acc > 5) this._acc = 0; // fell behind: drop instead of spiralling
+      if (n) { this.lastStep = null; this.sync(); }
+      else if (this.movingCount) { this.updateMovingBlocks(); this.redraw(); } // smooth piston motion between ticks
+      this._raf = requestAnimationFrame(frame);
+    };
+    this._raf = requestAnimationFrame(frame);
+    this.status();
+  }
+
+  pause() {
+    this.playing = false;
+    if (this._raf) cancelAnimationFrame(this._raf);
+    this._raf = null;
+    this.status();
+  }
+
+  setTps(tps) {
+    this.tps = Math.max(0.5, Math.min(1000, tps));
+    this.status();
+  }
+
+  /** One full game tick. */
+  stepTick() {
+    this.engine.tick();
+    this.lastStep = null;
+    this.sync();
+  }
+
+  /** One microstep: a phase boundary, one scheduled tick or one block event. */
+  stepMicro() {
+    this.lastStep = this.engine.step();
+    this.sync();
+    return this.lastStep;
+  }
+
+  /** Player right-click on a block (viewer/builder coordinates). */
+  use(x, y, z) {
+    const [ox, oy, oz] = this.offset;
+    const ok = this.engine.use(x + ox, y + oy, z + oz);
+    this.sync();
+    return ok;
+  }
+
+  isUsable(x, y, z) {
+    const [ox, oy, oz] = this.offset;
+    return this.engine.isUsable(x + ox, y + oy, z + oz);
+  }
+
+  dispose() {
+    this.pause();
+    this.onStatus = null;
+    this.renderer.setDynamicBlocks([]);
+  }
+
+  // ---- syncing -----------------------------------------------------------------
+
+  paletteIndex(state) {
+    let p = this.paletteOf.get(state);
+    if (p === undefined) {
+      const R = this.engine.registry;
+      // B36 cells stay empty: the moved block is drawn by updateMovingBlocks.
+      p = R.isAir(state) || this.engine.level.MOVING_PISTON.is(state) ? 0 : this.builder.internState(R.stateToNbt(state));
+      this.paletteOf.set(state, p);
+    }
+    return p;
+  }
+
+  /** Fraction of the way to the next tick, for interpolating piston motion. */
+  partialTick() {
+    return this.playing ? Math.min(1, Math.max(0, this._acc)) : 1;
+  }
+
+  /**
+   * Draws blocks moved by pistons at their interpolated positions, following
+   * vanilla's PistonHeadRenderer: a retracting piston shows its base
+   * (extended) in place and the head sliding back.
+   */
+  updateMovingBlocks() {
+    const level = this.engine.level, R = this.engine.registry;
+    const a = this.partialTick();
+    const view = this.renderer.mainView;
+    const out = [];
+    const [ox, oy, oz] = this.offset;
+    const add = (state, x, y, z) => {
+      x -= ox; y -= oy; z -= oz;
+      if (y + 0.5 < view.lo || y - 0.5 > view.hi) return;
+      out.push({ p: this.paletteIndex(state), x, y, z });
+    };
+    const head = R.block('piston_head');
+    for (const be of level.blockEntitiesOf(PistonMovingBlockEntity)) {
+      if (be.removed) continue;
+      const [dx, dy, dz] = be.getOffset(a);
+      const { x, y, z } = be.pos;
+      const moved = be.movedState;
+      const movedBlock = level.blockOf(moved);
+      const progress = be.getProgress(a);
+      if (be.isSourcePiston && head.is(moved)) {
+        add(R.setValue(moved, 'short', progress <= 0.5), x + dx, y + dy, z + dz);
+      } else if (be.isSourcePiston && !be.extending && movedBlock.isA('PistonBaseBlock')) {
+        let h = R.setValue(head.defaultBlockState(), 'facing', R.getValue(moved, 'facing'));
+        h = R.setValue(h, 'type', movedBlock.name === 'minecraft:sticky_piston' ? 'sticky' : 'normal');
+        h = R.setValue(h, 'short', progress >= 0.5);
+        add(h, x + dx, y + dy, z + dz);
+        add(R.setValue(moved, 'extended', true), x, y, z);
+      } else {
+        add(moved, x + dx, y + dy, z + dz);
+      }
+    }
+    this.movingCount = out.length;
+    if (out.length || this._hadMoving) this.renderer.setDynamicBlocks(out);
+    this._hadMoving = out.length > 0;
+  }
+
+  /** Copies engine changes into the builder and re-meshes what they touch. */
+  sync() {
+    const changes = this.engine.drainChanges();
+    if (changes.length) {
+      const positions = [];
+      const [ox, oy, oz] = this.offset;
+      for (const { pos, state } of changes) {
+        const x = pos.x - ox, y = pos.y - oy, z = pos.z - oz;
+        this.builder.setBlockAt(x, y, z, this.paletteIndex(state));
+        positions.push([x, y, z]);
+      }
+      this.renderer.invalidateBlocks(positions);
+    }
+    this.updateMovingBlocks();
+    if (changes.length || this.movingCount) this.redraw();
+    this.status();
+    return changes.length;
+  }
+
+  status() {
+    this.onStatus?.({
+      gameTime: this.engine.gameTime,
+      playing: this.playing,
+      tps: this.tps,
+      midTick: this.engine.midTick,
+      lastStep: this.lastStep,
+      pendingTicks: this.engine.level.blockTicks.count(),
+    });
+  }
+}

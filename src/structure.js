@@ -68,6 +68,20 @@ export class StructureBuilder {
     return chunk.data[((wy & CHUNK_MASK) << (2 * CHUNK_BITS)) | ((wz & CHUNK_MASK) << CHUNK_BITS) | (wx & CHUNK_MASK)];
   }
 
+  // Replaces one block (palette index, 0 = empty) after loading, keeping the
+  // counts in sync. Bounds are left as they were, so the renderer's local
+  // origin stays fixed while a simulation changes blocks.
+  setBlockAt(wx, wy, wz, p) {
+    const chunk = this.getChunk(wx >> CHUNK_BITS, wy >> CHUNK_BITS, wz >> CHUNK_BITS, p !== 0);
+    if (!chunk) return;
+    const i = ((wy & CHUNK_MASK) << (2 * CHUNK_BITS)) | ((wz & CHUNK_MASK) << CHUNK_BITS) | (wx & CHUNK_MASK);
+    const prev = chunk.data[i];
+    if (prev === p) return;
+    if (prev) this.paletteCounts[prev]--; else { chunk.count++; this.blockTotal++; }
+    if (p) this.paletteCounts[p]++; else { chunk.count--; this.blockTotal--; }
+    chunk.data[i] = p;
+  }
+
   // Adds a region synchronously.
   addRegionBlocks(regionName, region) {
     for (const _ of this.addRegionBlocksSteps(regionName, region)) { /* drain */ }
