@@ -69,6 +69,8 @@ export class Block {
   affectNeighborsAfterRemoval(state, level, pos, movedByPiston) {}
   updateIndirectNeighbourShapes(state, level, pos, updateFlags, updateLimit) {}
   tick(state, level, pos) {}
+  /** BlockBehaviour.randomTick (only called for states the game marks as randomly ticking). */
+  randomTick(state, level, pos) {}
   /** @returns {boolean} */
   triggerEvent(state, level, pos, b0, b1) { return false; }
   canSurvive(state, level, pos) { return true; }
@@ -86,15 +88,20 @@ export class Block {
   /** @returns {any|null} a block entity for this block, or null */
   newBlockEntity(pos, state) { return null; }
 
-  /** Player right-click without an item. @returns {boolean} whether something happened */
-  useWithoutItem(state, level, pos) { return false; }
+  /**
+   * Player right-click without an item. ctx: { look } (the player's look vector), may be absent.
+   * @returns {boolean} whether something happened
+   */
+  useWithoutItem(state, level, pos, ctx) { return false; }
 
   /**
    * Player placement. Vanilla derives the state from the click context; here
    * the caller gives the intended state (facing etc.) and blocks fix up the
    * parts that depend on the world (wire connections, lamp lit, repeater lock).
+   * `ctx` ({ face, look, click, replacing }) is there when a player placed it
+   * (Engine.placeItem). Returning null cancels the placement.
    */
-  getStateForPlacement(state, level, pos) { return state; }
+  getStateForPlacement(state, level, pos, ctx) { return state; }
   setPlacedBy(level, pos, state) {}
 
   // ---- Block statics ------------------------------------------------------

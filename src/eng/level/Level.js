@@ -9,6 +9,7 @@ import { DOWN, UP, NORTH, SOUTH, WEST, EAST, DIRECTIONS, HORIZONTAL } from '../c
 import { CollectingNeighborUpdater } from './NeighborUpdater.js';
 import { LevelTicks, TickPriority } from './LevelTicks.js';
 import { JavaRandom } from '../core/JavaRandom.js';
+import { skyDarken, sunAngle } from './DayTime.js';
 import {
   UPDATE_NEIGHBORS, UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE, UPDATE_SUPPRESS_DROPS, UPDATE_MOVE_BY_PISTON,
   UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, UPDATE_SKIP_ON_PLACE, UPDATE_ALL, UPDATE_LIMIT, UPDATE_SHAPE_ORDER, Block,
@@ -47,6 +48,13 @@ export class Level {
     this.debugUpdate = null;
     this.onDrop = null;
     this.log = null;
+    /** GameRules.RANDOM_TICK_SPEED */
+    this.randomTickSpeed = 3;
+    /** Level.randValue (getBlockRandomPos LCG); vanilla seeds it randomly */
+    this.randValue = new JavaRandom(BigInt(seed) + 1n).nextInt();
+    /** Overworld clock (time of day, ticks). Fixed unless daylightCycle is on. */
+    this.dayTime = 6000;
+    this.daylightCycle = false;
 
     const R = registry;
     this.AIR = R.AIR;
@@ -82,12 +90,15 @@ export class Level {
     let s = this.sections.get(key);
     if (!s) {
       if (state === this.AIR) return this.AIR;
-      s = { sx: x >> 4, sy: y >> 4, sz: z >> 4, data: new Uint16Array(4096).fill(this.AIR) };
+      s = { sx: x >> 4, sy: y >> 4, sz: z >> 4, data: new Uint16Array(4096).fill(this.AIR), randomTicking: 0 };
       this.sections.set(key, s);
     }
     const i = ((y & 15) << 8) | ((z & 15) << 4) | (x & 15);
     const old = s.data[i];
     s.data[i] = state;
+    // LevelChunkSection.tickingBlockCount, for isRandomlyTicking()
+    const R = this.registry;
+    s.randomTicking += (R.isRandomlyTicking(state) ? 1 : 0) - (R.isRandomlyTicking(old) ? 1 : 0);
     return old;
   }
 
@@ -445,6 +456,77 @@ export class Level {
     list.length = w;
     this.tickingBlockEntities = false;
   }
+
+  // ---- random ticks (ServerLevel.tickChunk) --------------------------------------
+
+  /** Level.getBlockRandomPos */
+  getBlockRandomPos(xo, yo, zo, yMask) {
+    this.randValue = (Math.imul(this.randValue, 3) + 1013904223) | 0;
+    const val = this.randValue >> 2;
+    return new BlockPos(xo + (val & 15), yo + ((val >> 16) & yMask), zo + ((val >> 8) & 15));
+  }
+
+  /**
+   * Random ticks for every chunk (all chunks count as loaded and ticking).
+   * Chunks run in a shuffled order like ServerChunkCache.tickChunks; sections
+   * bottom to top. Only ported blocks react (Block.randomTick).
+   */
+  tickRandomBlocks() {
+    const tickSpeed = this.randomTickSpeed;
+    const chunks = new Map();
+    for (const s of this.sections.values()) {
+      const k = s.sx * 0x100000 + s.sz;
+      let c = chunks.get(k);
+      if (!c) chunks.set(k, (c = { sx: s.sx, sz: s.sz, sections: [] }));
+      c.sections.push(s);
+    }
+    const list = [...chunks.values()];
+    // Util.shuffle
+    for (let i = list.length; i > 1; i--) {
+      const j = this.random.nextInt(i);
+      const t = list[i - 1]; list[i - 1] = list[j]; list[j] = t;
+    }
+    for (const c of list) {
+      const minX = c.sx << 4, minZ = c.sz << 4;
+      for (let i = 0; i < tickSpeed; i++) {
+        if (this.random.nextInt(48) === 0) this.getBlockRandomPos(minX, 0, minZ, 15); // tickPrecipitation (not simulated)
+      }
+      if (tickSpeed <= 0) continue;
+      c.sections.sort((a, b) => a.sy - b.sy);
+      for (const s of c.sections) {
+        if (s.randomTicking <= 0) continue;
+        const minY = s.sy << 4;
+        for (let i = 0; i < tickSpeed; i++) {
+          const pos = this.getBlockRandomPos(minX, minY, minZ, 15);
+          const state = s.data[((pos.y - minY) << 8) | ((pos.z - minZ) << 4) | (pos.x - minX)];
+          if (this.registry.isRandomlyTicking(state)) this.blockOf(state).randomTick(state, this, pos);
+        }
+      }
+    }
+  }
+
+  // ---- time of day / sky light (daylight detectors) ----------------------------------
+
+  /**
+   * Level.getEffectiveSkyBrightness. Sky light is approximated: 15 when no
+   * opaque (solid-render) block is above the position in the simulated world,
+   * 0 otherwise (no light engine).
+   */
+  getEffectiveSkyBrightness(pos) {
+    return Math.max(0, this.skyLightAt(pos) - skyDarken(this.dayTime));
+  }
+
+  skyLightAt(pos) {
+    let top = pos.y;
+    for (const s of this.sections.values()) if (s.sx === pos.x >> 4 && s.sz === pos.z >> 4) top = Math.max(top, (s.sy << 4) + 15);
+    for (let y = pos.y + 1; y <= top; y++) {
+      if (this.registry.isSolidRender(this.getStateAt(pos.x, y, pos.z))) return 0;
+    }
+    return 15;
+  }
+
+  /** Sun angle in degrees (EnvironmentAttributes.SUN_ANGLE). */
+  sunAngle() { return sunAngle(this.dayTime); }
 
   /** All block entities of a class (e.g. moving pistons for rendering). */
   blockEntitiesOf(cls) {

@@ -11,6 +11,16 @@ import { FaceAttachedHorizontalDirectionalBlock, LeverBlock, ButtonBlock } from 
 import { RedstoneLampBlock, PoweredBlock, TargetBlock, NoteBlock } from './SimpleRedstoneBlocks.js';
 import { PistonBaseBlock, PistonHeadBlock, MovingPistonBlock } from './PistonBlocks.js';
 import { HopperBlock, ChestBlock, TrappedChestBlock, BarrelBlock, ShulkerBoxBlock, DispenserBlock, DropperBlock } from './ContainerBlocks.js';
+import { BaseRailBlock, RailBlock, PoweredRailBlock, DetectorRailBlock } from './RailBlocks.js';
+import { ComposterBlock } from './ComposterBlock.js';
+import { DoorBlock, TrapDoorBlock, FenceGateBlock } from './DoorBlocks.js';
+import { CopperBulbBlock, BellBlock, RedStoneOreBlock, TripWireHookBlock, TripWireBlock, DaylightDetectorBlock } from './MiscRedstoneBlocks.js';
+import {
+  AbstractCauldronBlock, CauldronBlock, LayeredCauldronBlock, LavaCauldronBlock, CakeBlock, CandleCakeBlock,
+  RespawnAnchorBlock, EndPortalFrameBlock, BeehiveBlock, JukeboxBlock, DecoratedPotBlock,
+} from './AnalogBlocks.js';
+import { CrafterBlock, AbstractFurnaceBlock, BrewingStandBlock } from './WorkstationBlocks.js';
+import { LeavesBlock } from './LeavesBlock.js';
 
 export const BLOCK_CLASSES = {
   RedstoneWireBlock,
@@ -39,6 +49,35 @@ export const BLOCK_CLASSES = {
   ShulkerBoxBlock,
   DispenserBlock,
   DropperBlock,
+  BaseRailBlock,
+  RailBlock,
+  PoweredRailBlock,
+  DetectorRailBlock,
+  ComposterBlock,
+  DoorBlock,
+  TrapDoorBlock,
+  FenceGateBlock,
+  CopperBulbBlock,
+  BellBlock,
+  RedStoneOreBlock,
+  TripWireHookBlock,
+  TripWireBlock,
+  DaylightDetectorBlock,
+  AbstractCauldronBlock,
+  CauldronBlock,
+  LayeredCauldronBlock,
+  LavaCauldronBlock,
+  CakeBlock,
+  CandleCakeBlock,
+  RespawnAnchorBlock,
+  EndPortalFrameBlock,
+  BeehiveBlock,
+  JukeboxBlock,
+  DecoratedPotBlock,
+  CrafterBlock,
+  AbstractFurnaceBlock,
+  BrewingStandBlock,
+  LeavesBlock,
 };
 
 /** Registry factory: builds the block object for one definition. */

@@ -68,13 +68,14 @@ export class Engine {
    * setBlock with flags 11, setPlacedBy). The given state supplies facing etc.
    * Pass { raw: true } to set the exact state with plain UPDATE_ALL instead.
    */
-  place(x, y, z, state, { raw = false } = {}) {
+  place(x, y, z, state, { raw = false, ctx } = {}) {
     if (typeof state === 'string') state = this.state(state);
     const pos = new BlockPos(x, y, z);
     const level = this.level;
     if (raw) return level.setBlock(pos, state, UPDATE_ALL);
     const block = level.blockOf(state);
-    state = block.getStateForPlacement(state, level, pos);
+    state = block.getStateForPlacement(state, level, pos, ctx);
+    if (state == null) return false;
     if (!level.setBlock(pos, state, UPDATE_ALL | UPDATE_IMMEDIATE)) return false;
     const placed = level.getBlockState(pos);
     if (block.is(placed)) block.setPlacedBy(level, pos, placed);
@@ -83,25 +84,33 @@ export class Engine {
 
   /**
    * Player places an item by clicking `face` of the block at (x, y, z), looking
-   * along `look` ([x, y, z]). Like vanilla: a replaceable clicked block is
-   * replaced, otherwise the block goes next to the clicked face; the first
-   * candidate state that can survive is used.
-   * @returns {{x:number,y:number,z:number}|null} where it was placed
+   * along `look` ([x, y, z]). `click` is the clicked point in world
+   * coordinates (optional; door hinges and trapdoor halves use it). Like
+   * vanilla: a replaceable clicked block is replaced, otherwise the block goes
+   * next to the clicked face; the first candidate state that can survive is used.
+   * @returns {{x:number,y:number,z:number,used?:boolean}|null} where it was placed
    */
-  placeItem(x, y, z, face, itemId, look) {
+  placeItem(x, y, z, face, itemId, look, click = null) {
     const item = this.registry.items.get(itemId.includes(':') ? itemId : 'minecraft:' + itemId);
-    const block = item?.block;
-    if (!block) return null;
+    if (!item) return null;
     const R = this.registry, level = this.level;
     let pos = new BlockPos(x, y, z);
     const clicked = level.getBlockState(pos);
-    if (!R.canBeReplaced(clicked) || R.isAir(clicked)) pos = pos.relative(face);
+    // Block.useItemOn first (e.g. composting); only blocks that port it react.
+    const clickedBlock = level.blockOf(clicked);
+    if (clickedBlock.useItemOn?.(new ItemStack(item, 1), clicked, level, pos)) return { x, y, z, used: true };
+    const block = item.block;
+    if (!block) return null;
+    const replacing = R.canBeReplaced(clicked) && !R.isAir(clicked);
+    if (!replacing) pos = pos.relative(face);
     const target = level.getBlockState(pos);
     if (!R.canBeReplaced(target) || !level.isInValidBounds(pos)) return null;
-    for (const candidate of placementCandidates(R, block, { face, look })) {
+    const rel = click ? [click[0] - pos.x, click[1] - pos.y, click[2] - pos.z] : [0.5, 0.5, 0.5];
+    const ctx = { face, look, click: rel, replacing };
+    for (const candidate of placementCandidates(R, block, ctx)) {
       const b = level.blockOf(candidate);
       if (!b.canSurvive(candidate, level, pos)) continue;
-      if (this.place(pos.x, pos.y, pos.z, candidate)) return { x: pos.x, y: pos.y, z: pos.z };
+      if (this.place(pos.x, pos.y, pos.z, candidate, { ctx })) return { x: pos.x, y: pos.y, z: pos.z };
       return null;
     }
     return null;
@@ -133,16 +142,20 @@ export class Engine {
   /**
    * Player right-click without an item. Runs between ticks like vanilla player
    * input; if a tick is being stepped, it waits until that tick finishes.
+   * `look` is the player's look vector (fence gates open away from the player);
+   * `face` the clicked face and `click` the clicked point in world coordinates
+   * (bells check where they were hit). All optional.
    * @returns {boolean} whether the block reacted
    */
-  use(x, y, z) {
+  use(x, y, z, look = null, face = null, click = null) {
     if (this.current) {
-      this.pendingActions.push(() => this.use(x, y, z));
+      this.pendingActions.push(() => this.use(x, y, z, look, face, click));
       return true;
     }
     const pos = new BlockPos(x, y, z);
     const state = this.level.getBlockState(pos);
-    return this.level.blockOf(state).useWithoutItem(state, this.level, pos);
+    const ctx = look || face ? { look, face, click: click && [click[0] - x, click[1] - y, click[2] - z] } : null;
+    return this.level.blockOf(state).useWithoutItem(state, this.level, pos, ctx);
   }
 
   /** Whether right-clicking this block does something in the engine. */
@@ -167,11 +180,21 @@ export class Engine {
   getContainer(x, y, z) {
     const c = this.containerAt(x, y, z);
     if (!c) return null;
-    return {
+    const out = {
       title: c.title,
       size: c.getContainerSize(),
       slots: c.items.map(s => (s.isEmpty() ? null : { id: s.item.name, count: s.getCount(), max: s.getMaxStackSize() })),
     };
+    if (c.isSlotDisabled) out.disabled = c.items.map((_, i) => c.isSlotDisabled(i));
+    return out;
+  }
+
+  /** Crafter: disable an empty slot or enable a disabled one (like clicking it in the crafter screen). */
+  toggleContainerSlot(x, y, z, slot) {
+    const c = this.containerAt(x, y, z);
+    if (!c?.setSlotState) return false;
+    c.setSlotState(slot, c.isSlotDisabled(slot));
+    return true;
   }
 
   /** Sets one slot like a player would (comparators are notified). stack: { id, count } or null. */
@@ -207,7 +230,8 @@ export class Engine {
   clearContainer(x, y, z) {
     const c = this.containerAt(x, y, z);
     if (!c) return false;
-    for (let i = 0; i < c.getContainerSize(); i++) c.items[i] = ItemStack.EMPTY;
+    if (c.setTheItem) c.setTheItem(ItemStack.EMPTY); // single-item containers (jukebox: stops the song)
+    else for (let i = 0; i < c.getContainerSize(); i++) c.items[i] = ItemStack.EMPTY;
     c.setChanged();
     return true;
   }
@@ -230,6 +254,7 @@ export class Engine {
     const L = this.level;
     L.handlingTick = true;
     L.gameTime++; // ServerLevel.tickTime runs before the scheduled ticks
+    if (L.daylightCycle) L.dayTime++;
     yield { phase: 'start', time: L.gameTime };
 
     L.blockTicks.collect(L.gameTime, 65536);
@@ -239,8 +264,11 @@ export class Engine {
     }
     L.blockTicks.cleanup();
 
-    // Fluids, raids, random ticks and spawning are not simulated yet.
+    // Fluids, raids and spawning are not simulated yet.
     yield { phase: 'blockTicksDone' };
+
+    L.tickRandomBlocks(); // chunkSource.tick -> tickChunks
+    yield { phase: 'randomTicksDone' };
 
     let e;
     while ((e = L.runNextBlockEvent())) {

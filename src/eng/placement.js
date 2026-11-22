@@ -2,6 +2,8 @@
 // from a click context, like BlockPlaceContext:
 //   face       the clicked face of the block that was clicked (Direction)
 //   look       the player's look vector [x, y, z]
+//   click      clicked point relative to the placed block's corner [x, y, z] (optional)
+//   replacing  whether the clicked block itself is being replaced (optional)
 // Blocks whose placement depends on the world (wire connections, lamp lit,
 // repeater lock, note block instrument) fix their state afterwards in
 // Block.getStateForPlacement, which Engine.place runs.
@@ -49,6 +51,26 @@ export function placementCandidates(registry, block, ctx) {
     return out;
   }
 
+  // Bell: floor/ceiling on a top/bottom face; on a side, wall first, then floor, then ceiling.
+  if (block.isA('BellBlock')) {
+    const st = (attachment, facing) => set(set(def, 'attachment', attachment), 'facing', facing);
+    if (ctx.face.axis === 'y') return [st(ctx.face === DOWN ? 'ceiling' : 'floor', horizontal)];
+    const facing = ctx.face.opposite;
+    return [st('single_wall', facing), st('floor', facing), st('ceiling', facing)];
+  }
+
+  // Tripwire hook: the nearest horizontal looking direction it can hang on.
+  if (block.isA('TripWireHookBlock')) {
+    return placeDirections(ctx).filter(d => d.isHorizontal()).map(d => set(def, 'facing', d.opposite));
+  }
+
+  // Crafter: front faces the player, top from the vertical look.
+  if (block.isA('CrafterBlock')) {
+    const front = nearest.opposite;
+    const top = front === DOWN ? horizontal.opposite : front === UP ? horizontal : UP;
+    return [set(def, 'orientation', `${front.name}_${top.name}`)];
+  }
+
   // Levers, buttons (FaceAttachedHorizontalDirectionalBlock).
   if (has('face') && has('facing')) {
     return placeDirections(ctx).map(d => d.axis === 'y'
@@ -57,7 +79,16 @@ export function placementCandidates(registry, block, ctx) {
   }
 
   let s = def;
-  if (block.isA('DiodeBlock') || block.isA('ChestBlock') || block.isA('StairBlock')) {
+  if (block.isA('DoorBlock') || block.isA('FenceGateBlock') || block.isA('DecoratedPotBlock')) {
+    s = set(s, 'facing', horizontal); // getHorizontalDirection: the way the player looks
+  } else if (block.isA('TrapDoorBlock')) {
+    const clickY = ctx.click ? ctx.click[1] : 0.5;
+    if (!ctx.replacing && ctx.face.isHorizontal()) {
+      s = set(set(s, 'facing', ctx.face), 'half', clickY > 0.5 ? 'top' : 'bottom');
+    } else {
+      s = set(set(s, 'facing', horizontal.opposite), 'half', ctx.face === UP ? 'bottom' : 'top');
+    }
+  } else if (block.isA('DiodeBlock') || block.isA('ChestBlock') || block.isA('StairBlock')) {
     s = set(s, 'facing', horizontal.opposite);
   } else if (block.isA('ObserverBlock')) {
     s = set(s, 'facing', nearest);
@@ -70,6 +101,7 @@ export function placementCandidates(registry, block, ctx) {
     const values = block.propByName.get('facing').raw;
     s = set(s, 'facing', values.length === 6 ? nearest.opposite : horizontal.opposite);
   }
+  if (block.isA('BaseRailBlock')) s = set(s, 'shape', horizontal.axis === 'x' ? 'east_west' : 'north_south');
   if (has('axis')) s = set(s, 'axis', ctx.face.axis);
   if (block.isA('SlabBlock')) s = set(s, 'type', ctx.face === DOWN ? 'top' : 'bottom');
   if (has('half') && block.isA('StairBlock')) s = set(s, 'half', ctx.face === DOWN ? 'top' : 'bottom');
