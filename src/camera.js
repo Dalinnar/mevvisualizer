@@ -53,7 +53,7 @@ export class InteractiveCanvas {
       // A mousedown+mouseup with negligible movement in between is treated
       // as a click (for region selection) rather than a drag (for rotation).
       if (dragPos && dragDistance < 4 && this.onSelect) {
-        this.onSelect(e.clientX, e.clientY, this.lastViewMatrix);
+        this.onSelect(e.clientX, e.clientY, this.lastViewMatrix, e);
       }
       dragPos = null;
     };

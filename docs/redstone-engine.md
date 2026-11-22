@@ -52,7 +52,16 @@ properties in vanilla order and the last property varying fastest; this was chec
 `reports/blocks.json`. `scripts/eng/gen-blocks.mjs` converts the dump into
 `src/eng/data/blocks.json`.
 
-Rerun it for a new Minecraft version: decompile → run `BlockDump` → `gen-blocks`.
+Rerun it for a new Minecraft version: decompile → run the data generator
+(`--reports`) and `BlockDump` → `gen-blocks`:
+
+```
+node scripts/eng/gen-blocks.mjs <generated>/blockdata.json <generated>/reports/blocks.json   <decompiled>/data/minecraft/tags/block <generated>/reports/minecraft/components/item
+```
+
+Items: `BlockDump` lists every item and the block it places; max stack sizes
+come from the vanilla item component report (components are only bound once
+registries load, so the dumper can't read them directly).
 
 ## 4. Architecture
 
@@ -135,7 +144,7 @@ placement origin) so a build is simulated at its real coordinates.
 | **M0** | JDK 25, decompile, block dump, generator, registry, Level storage, litematic import, node tests | done |
 | **M1** | Tick loop, LevelTicks, NeighborUpdater, block events, BE tickers. Blocks: redstone wire, torch (+ wall, burnout), repeater (lock), comparator (+BE, compare/subtract), observer, lever, button, redstone block, lamp, target, note block. Renderer bridge: play/pause/step/TPS, live mesh updates, click to use levers/buttons | done (unit tests + manual checks 1–9 matched vanilla) |
 | **M2** | Pistons: `PistonBaseBlock`, `PistonStructureResolver` (12 limit, slime/honey), `MovingPistonBlock` + `PistonMovingBlockEntity` (B36), QC, 0-tick behaviour; animated moving blocks in the viewer | done except entity pushing (needs M5); awaiting manual checks |
-| **M3** | Items + containers: ItemStack (id/count/max stack), hopper (cooldowns, push/pull order), dropper, dispenser (basic), chest/barrel/shulker, comparator reading containers, composter, crafter; item rendering in hoppers | todo |
+| **M3** | Items + containers: ItemStack (id/count/max stack from the vanilla component report), hopper (cooldowns, push before pull, skip-a-tick rule), dropper, dispenser (default behaviour), chest/trapped/copper/double chest, barrel, shulker box, comparator reading containers (blocked chests read 0); inventory dialog in the viewer | done for these blocks; awaiting manual checks |
 | **M4** | Comparison harness vs the real 26.3 server (Fabric/Carpet mod that loads a schematic, steps ticks, dumps states); a contraption test corpus | todo |
 | **M5** | Entities that matter for redstone: items, TNT, falling blocks, minecarts, pressure plates/tripwire detection | todo |
 | **M6** | Optimization: numeric positions without per-call allocation, typed-array storage, Worker, dirty-region meshing | todo |
@@ -148,11 +157,16 @@ placement origin) so a build is simulated at its real coordinates.
 - [x] Plan and architecture (this file)
 - [x] M1 engine: tick loop, LevelTicks, CollectingNeighborUpdater, block events, BE tickers, wire/torch/repeater/comparator/observer/lever/button/lamp/target/note block
 - [x] Viewer integration: Redstone simulation panel, play/pause/+1 tick/+1 step, click to use, live re-meshing
+- [x] M3 containers: ItemStack, HopperBlockEntity (exact cooldown rules), chest/double chest/trapped/copper, barrel, shulker box, dropper, dispenser (default behaviour), comparator container signal; inventory dialog (64/16/unstackable quick picks, search, set/add/fill/clear)
+- [x] Player interaction: inventory (36 slots) + hotbar, right-click placement with vanilla getStateForPlacement rules (clicked face, look direction; torches → wall torches, levers/buttons attach to the clicked face, diodes/observers/pistons/hoppers/dispensers oriented like the game, canSurvive check), shift+left-click break, middle-click pick block (creative: stacks are not used up)
 - [x] M2 pistons: PistonBaseBlock (QC, events 0/1/2), PistonStructureResolver (12 limit, slime/honey, collision reorder), PistonHeadBlock, MovingPistonBlock, PistonMovingBlockEntity (B36, finalTick, 3-tick move), per-position ticker rebinding like LevelChunk, locational deleteAfterMove (JavaHashMap); interpolated moving-block rendering
 
 ### Missing (known gaps, roughly in priority order)
 - [ ] **Comparison oracle** (M4). Until it exists, "1:1" means "ported line by line", not "verified".
-- [ ] Items, inventories, hoppers, droppers, dispensers (M3). Dispenser behaviours for each item are large.
+- [ ] Remaining containers / analog blocks: furnaces (smelting, fuel, slot rules), brewing stand, crafter, composter, jukebox, chiseled bookshelf, lectern, decorated pot, beehive, cake, cauldrons, respawn anchor, end portal frame.
+- [ ] Dispenser item behaviours (placing blocks/shulkers, buckets, bone meal, projectiles, …): every item currently uses the default "drop" behaviour, and dropped items vanish until item entities exist.
+- [ ] Trapped chest signal (needs players viewing it) and container minecarts.
+- [ ] Item rendering in the 3D view (items in hoppers are visible in the inventory dialog only).
 - [ ] Entities (M5): pistons pushing/launching entities (slime bounce, honey drag), item entities, TNT, minecarts, falling blocks, pressure plates, tripwire,
       detector rails, item frames (comparator reads them), arrows on buttons/targets.
 - [ ] Rails (powered/activator propagation), daylight detector, sculk sensors,
@@ -172,5 +186,5 @@ placement origin) so a build is simulated at its real coordinates.
 - [ ] Java `HashMap` treeification (more than 8 entries in one bucket) in `JavaHash`. Never
       reached by wire's 7-element set, but needed for the piston `deleteAfterMove` map with large moves.
 - [ ] Litematic edge cases: blocks unknown to 26.3 (old names) currently become air and are reported.
-- [ ] Player interactions beyond lever/button/repeater/comparator clicks (placing and breaking blocks).
+- [ ] Placement rules for less common blocks (stairs shape, slabs merging into doubles, doors, beds, rails' shape, double chests forming on placement, signs/banners/heads).
 - [ ] Performance work (M6).

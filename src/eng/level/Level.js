@@ -8,6 +8,7 @@ import { BlockPos, posKey } from '../core/BlockPos.js';
 import { DOWN, UP, NORTH, SOUTH, WEST, EAST, DIRECTIONS, HORIZONTAL } from '../core/Direction.js';
 import { CollectingNeighborUpdater } from './NeighborUpdater.js';
 import { LevelTicks, TickPriority } from './LevelTicks.js';
+import { JavaRandom } from '../core/JavaRandom.js';
 import {
   UPDATE_NEIGHBORS, UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE, UPDATE_SUPPRESS_DROPS, UPDATE_MOVE_BY_PISTON,
   UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, UPDATE_SKIP_ON_PLACE, UPDATE_ALL, UPDATE_LIMIT, UPDATE_SHAPE_ORDER, Block,
@@ -17,7 +18,7 @@ const sectionKey = (sx, sy, sz) => ((sx + 0x8000) * 0x10000 + (sy + 0x8000)) * 0
 
 export class Level {
   /** @param {import('../registry/Registry.js').Registry} registry */
-  constructor(registry, { minY = -64, height = 384, maxChainedNeighborUpdates = 1000000 } = {}) {
+  constructor(registry, { minY = -64, height = 384, maxChainedNeighborUpdates = 1000000, seed = 0 } = {}) {
     this.registry = registry;
     this.minY = minY;
     this.maxY = minY + height; // exclusive
@@ -38,6 +39,8 @@ export class Level {
     this.tickingBlockEntities = false;
     /** ServerLevel.handlingTick: true from the start of a tick until block events are done */
     this.handlingTick = false;
+    /** level.getRandom() (seeded from options.seed for reproducible runs) */
+    this.random = new JavaRandom(BigInt(seed));
     /** positions whose state changed since the last drainChanges() */
     this.changed = new Map();
     /** optional hooks: debugUpdate(kind, pos, extra), onDrop(state, pos), log(msg) */

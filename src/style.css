@@ -1399,3 +1399,131 @@ button:disabled {
 .sim-origin { display: flex; align-items: center; gap: 4px; color: var(--text-secondary); font-size: 12px; }
 .sim-origin span { margin-right: 2px; white-space: nowrap; }
 .sim-origin input { width: 0; flex: 1 1 0; min-width: 0; }
+
+/* ── Container (inventory) dialog for the redstone simulation ── */
+.inv-dialog { width: min(600px, calc(100vw - 32px)); }
+.inv-slots {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 9), 44px);
+  gap: 4px;
+  justify-content: center;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.inv-slot {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.inv-slot:hover { border-color: var(--border-focus); }
+.inv-slot.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.inv-count {
+  position: absolute;
+  right: 3px;
+  bottom: 1px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 1px 1px 0 #000;
+}
+.inv-picker { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px; overflow: auto; }
+.inv-quick { display: flex; gap: 6px; }
+.inv-quick button { display: flex; align-items: center; gap: 6px; padding: 4px 10px; }
+.inv-quick button .materials-icon { width: 24px; height: 24px; }
+.inv-picker .materials-toolbar { padding: 0; border: 0; }
+.inv-results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 170px;
+  overflow: auto;
+}
+.inv-results button { padding: 3px; line-height: 0; }
+/* The icon is a <span>: inline by default, so its size is ignored outside flex boxes. */
+.inv-results .materials-icon,
+.inv-quick .materials-icon,
+.inv-slot .materials-icon,
+.hotbar-slot .materials-icon { display: block; }
+.inv-more { font-size: 12px; color: var(--text-secondary); align-self: center; padding: 0 6px; }
+.inv-chosen { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.inv-chosen-name { flex: 1; min-width: 0; color: var(--text-secondary); }
+.inv-chosen input { width: 70px; }
+.inv-actions { justify-content: flex-end; }
+/* Docked, non-modal: the 3D view and the simulation panel stay usable. */
+.inv-dialog[open] {
+  position: fixed;
+  inset: 16px 16px auto auto;
+  margin: 0;
+  z-index: 50;
+  max-height: calc(100vh - 32px);
+}
+@media (max-width: 700px) {
+  .inv-dialog[open] { inset: auto 8px 8px 8px; width: auto; max-height: 70vh; }
+}
+
+/* ── Simulation hotbar ── */
+.sim-hotbar {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  z-index: 20;
+  pointer-events: none;
+}
+.sim-hotbar[hidden] { display: none; }
+.sim-hotbar-slots {
+  display: flex;
+  gap: 3px;
+  padding: 4px;
+  background: rgba(10, 12, 16, 0.72);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  pointer-events: auto;
+}
+.hotbar-slot {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.hotbar-slot.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow), 0 0 0 1px var(--accent) inset; }
+.hotbar-key {
+  position: absolute;
+  left: 3px;
+  top: 1px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-muted);
+}
+.sim-hotbar-name {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  text-shadow: 1px 1px 0 #000;
+  min-height: 1em;
+}
+.inv-slot.hotbar-first { grid-column-start: 1; margin-top: 8px; }
+.inv-slot.hotbar-first ~ .inv-slot { margin-top: 8px; }
+.inv-slot.active { box-shadow: 0 0 0 2px var(--accent-glow); }
+@media (max-width: 700px) {
+  .hotbar-slot { width: 34px; height: 34px; }
+  .hotbar-slot .materials-icon { width: 24px; height: 24px; }
+}

@@ -15,6 +15,8 @@ import { makeBlock } from './blocks/index.js';
 import { Level } from './level/Level.js';
 import { BlockPos } from './core/BlockPos.js';
 import { Block, UPDATE_ALL, UPDATE_IMMEDIATE } from './blocks/Block.js';
+import { ItemStack } from './item/ItemStack.js';
+import { placementCandidates } from './placement.js';
 
 export class Engine {
   /** @param {any} data parsed src/eng/data/blocks.json */
@@ -79,6 +81,50 @@ export class Engine {
     return true;
   }
 
+  /**
+   * Player places an item by clicking `face` of the block at (x, y, z), looking
+   * along `look` ([x, y, z]). Like vanilla: a replaceable clicked block is
+   * replaced, otherwise the block goes next to the clicked face; the first
+   * candidate state that can survive is used.
+   * @returns {{x:number,y:number,z:number}|null} where it was placed
+   */
+  placeItem(x, y, z, face, itemId, look) {
+    const item = this.registry.items.get(itemId.includes(':') ? itemId : 'minecraft:' + itemId);
+    const block = item?.block;
+    if (!block) return null;
+    const R = this.registry, level = this.level;
+    let pos = new BlockPos(x, y, z);
+    const clicked = level.getBlockState(pos);
+    if (!R.canBeReplaced(clicked) || R.isAir(clicked)) pos = pos.relative(face);
+    const target = level.getBlockState(pos);
+    if (!R.canBeReplaced(target) || !level.isInValidBounds(pos)) return null;
+    for (const candidate of placementCandidates(R, block, { face, look })) {
+      const b = level.blockOf(candidate);
+      if (!b.canSurvive(candidate, level, pos)) continue;
+      if (this.place(pos.x, pos.y, pos.z, candidate)) return { x: pos.x, y: pos.y, z: pos.z };
+      return null;
+    }
+    return null;
+  }
+
+  /** The item a block drops/picks as (pick block), or null. */
+  itemForBlock(x, y, z) {
+    const block = this.level.blockOf(this.getState(x, y, z));
+    if (!this.blockItems) {
+      this.blockItems = new Map();
+      for (const it of this.registry.items.values()) if (it.block && !this.blockItems.has(it.block)) this.blockItems.set(it.block, it.name);
+      // wall variants pick as their standing item
+      for (const b of this.registry.blocks) {
+        if (!this.blockItems.has(b) && b.name.includes('_wall_')) {
+          const standing = this.registry.byName.get(b.name.replace('_wall_', '_'));
+          if (standing && this.blockItems.has(standing)) this.blockItems.set(b, this.blockItems.get(standing));
+        }
+      }
+      this.blockItems.set(this.registry.block('redstone_wire'), 'minecraft:redstone');
+    }
+    return this.blockItems.get(block) ?? null;
+  }
+
   /** Break a block (Level.destroyBlock). */
   destroy(x, y, z) {
     return this.level.destroyBlock(new BlockPos(x, y, z), true);
@@ -102,6 +148,76 @@ export class Engine {
   /** Whether right-clicking this block does something in the engine. */
   isUsable(x, y, z) {
     return this.level.blockOf(this.getState(x, y, z)).useWithoutItem !== Block.prototype.useWithoutItem;
+  }
+
+  // ---- containers & items ------------------------------------------------------
+
+  /** Every item: [{ name, maxStackSize }]. */
+  itemList() {
+    return [...this.registry.items.values()].filter(i => i.name !== 'minecraft:air').map(i => ({ name: i.name, maxStackSize: i.maxStackSize }));
+  }
+
+  /** The container block entity at a position (single chest half for chests), or null. */
+  containerAt(x, y, z) {
+    const be = this.level.getBlockEntity(new BlockPos(x, y, z));
+    return be?.isContainer?.() ? be : null;
+  }
+
+  /** { title, size, slots: [{ id, count, max } | null] } for the UI, or null. */
+  getContainer(x, y, z) {
+    const c = this.containerAt(x, y, z);
+    if (!c) return null;
+    return {
+      title: c.title,
+      size: c.getContainerSize(),
+      slots: c.items.map(s => (s.isEmpty() ? null : { id: s.item.name, count: s.getCount(), max: s.getMaxStackSize() })),
+    };
+  }
+
+  /** Sets one slot like a player would (comparators are notified). stack: { id, count } or null. */
+  setContainerSlot(x, y, z, slot, stack) {
+    const c = this.containerAt(x, y, z);
+    if (!c || slot < 0 || slot >= c.getContainerSize()) return false;
+    c.setItem(slot, this.makeStack(stack));
+    c.setChanged();
+    return true;
+  }
+
+  /** Adds items into the first slots that fit; returns how many did not fit. */
+  addToContainer(x, y, z, stack) {
+    const c = this.containerAt(x, y, z);
+    if (!c) return stack?.count ?? 0;
+    let rest = this.makeStack(stack);
+    for (let i = 0; i < c.getContainerSize() && !rest.isEmpty(); i++) {
+      const cur = c.getItem(i);
+      const max = c.getMaxStackSize(rest);
+      if (cur.isEmpty()) {
+        const n = Math.min(rest.getCount(), max);
+        c.setItem(i, rest.split(n));
+      } else if (ItemStack.isSameItemSameComponents(cur, rest) && cur.getCount() < max) {
+        const n = Math.min(rest.getCount(), max - cur.getCount());
+        cur.grow(n);
+        rest.shrink(n);
+      }
+    }
+    c.setChanged();
+    return rest.getCount();
+  }
+
+  clearContainer(x, y, z) {
+    const c = this.containerAt(x, y, z);
+    if (!c) return false;
+    for (let i = 0; i < c.getContainerSize(); i++) c.items[i] = ItemStack.EMPTY;
+    c.setChanged();
+    return true;
+  }
+
+  makeStack(stack) {
+    if (!stack || !stack.count) return ItemStack.EMPTY;
+    const id = stack.id.includes(':') ? stack.id : 'minecraft:' + stack.id;
+    const item = this.registry.items.get(id);
+    if (!item) throw new Error(`unknown item ${stack.id}`);
+    return new ItemStack(item, stack.count);
   }
 
   // ---- ticking --------------------------------------------------------------------

@@ -151,6 +151,32 @@ export class SimBridge {
     return ok;
   }
 
+  // Containers (viewer coordinates). Edits act like a player changing the
+  // inventory: comparators next to the container are notified.
+  _e(x, y, z) { const [ox, oy, oz] = this.offset; return [x + ox, y + oy, z + oz]; }
+  isContainer(x, y, z) { return !!this.engine.containerAt(...this._e(x, y, z)); }
+  getContainer(x, y, z) { return this.engine.getContainer(...this._e(x, y, z)); }
+  setContainerSlot(x, y, z, slot, stack) { const r = this.engine.setContainerSlot(...this._e(x, y, z), slot, stack); this.sync(); return r; }
+  addToContainer(x, y, z, stack) { const r = this.engine.addToContainer(...this._e(x, y, z), stack); this.sync(); return r; }
+  clearContainer(x, y, z) { const r = this.engine.clearContainer(...this._e(x, y, z)); this.sync(); return r; }
+
+  /** Player places an item against `face` of the block at viewer coords; returns viewer coords or null. */
+  placeItem(x, y, z, face, itemId, look) {
+    const [ox, oy, oz] = this.offset;
+    const at = this.engine.placeItem(x + ox, y + oy, z + oz, face, itemId, look);
+    this.sync();
+    return at && [at.x - ox, at.y - oy, at.z - oz];
+  }
+
+  /** Player breaks a block (viewer coords). */
+  destroy(x, y, z) {
+    const r = this.engine.destroy(...this._e(x, y, z));
+    this.sync();
+    return r;
+  }
+
+  itemForBlock(x, y, z) { return this.engine.itemForBlock(...this._e(x, y, z)); }
+
   isUsable(x, y, z) {
     const [ox, oy, oz] = this.offset;
     return this.engine.isUsable(x + ox, y + oy, z + oz);

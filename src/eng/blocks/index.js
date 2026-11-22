@@ -10,6 +10,7 @@ import { BaseTorchBlock, WallTorchBlock, RedstoneTorchBlock, RedstoneWallTorchBl
 import { FaceAttachedHorizontalDirectionalBlock, LeverBlock, ButtonBlock } from './AttachedBlocks.js';
 import { RedstoneLampBlock, PoweredBlock, TargetBlock, NoteBlock } from './SimpleRedstoneBlocks.js';
 import { PistonBaseBlock, PistonHeadBlock, MovingPistonBlock } from './PistonBlocks.js';
+import { HopperBlock, ChestBlock, TrappedChestBlock, BarrelBlock, ShulkerBoxBlock, DispenserBlock, DropperBlock } from './ContainerBlocks.js';
 
 export const BLOCK_CLASSES = {
   RedstoneWireBlock,
@@ -31,6 +32,13 @@ export const BLOCK_CLASSES = {
   PistonBaseBlock,
   PistonHeadBlock,
   MovingPistonBlock,
+  HopperBlock,
+  ChestBlock,
+  TrappedChestBlock,
+  BarrelBlock,
+  ShulkerBoxBlock,
+  DispenserBlock,
+  DropperBlock,
 };
 
 /** Registry factory: builds the block object for one definition. */

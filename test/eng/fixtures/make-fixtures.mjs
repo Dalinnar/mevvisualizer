@@ -9,6 +9,7 @@ import { gzipSync } from 'node:zlib';
 
 // ---- minimal big-endian NBT writer ----
 const T = { END: 0, BYTE: 1, INT: 3, LONG: 4, STRING: 8, LIST: 9, COMPOUND: 10, LONG_ARRAY: 12 };
+const byte = v => ({ t: T.BYTE, v });
 class W {
   constructor() { this.parts = []; }
   u8(v) { this.parts.push(Buffer.from([v & 255])); }
@@ -26,6 +27,7 @@ const longArr = v => ({ t: T.LONG_ARRAY, v });
 
 function payload(w, tag) {
   switch (tag.t) {
+    case T.BYTE: w.u8(tag.v); break;
     case T.INT: w.i32(tag.v); break;
     case T.LONG: w.i64(tag.v); break;
     case T.STRING: w.str(tag.v); break;
@@ -44,7 +46,7 @@ function writeNbt(root) {
 }
 
 // ---- litematic region builder ----
-function makeLitematic(name, size, blocks, pendingTicks = []) {
+function makeLitematic(name, size, blocks, pendingTicks = [], tileEntities = []) {
   const [sx, sy, sz] = size;
   const palette = ['minecraft:air'];
   const index = new Map([['minecraft:air', 0]]);
@@ -83,7 +85,11 @@ function makeLitematic(name, size, blocks, pendingTicks = []) {
         Position: vec(0, 0, 0), Size: vec(sx, sy, sz),
         BlockStatePalette: list(T.COMPOUND, paletteNbt),
         BlockStates: longArr(longs),
-        TileEntities: list(T.COMPOUND, []), Entities: list(T.COMPOUND, []),
+        TileEntities: list(T.COMPOUND, tileEntities.map(([x, y, z, id, items]) => comp({
+          id: str(id), x: int(x), y: int(y), z: int(z),
+          Items: list(T.COMPOUND, items.map(([slot, item, count]) => comp({ Slot: byte(slot), id: str(item), count: int(count) }))),
+        }))),
+        Entities: list(T.COMPOUND, []),
         PendingBlockTicks: list(T.COMPOUND, pendingTicks.map(([x, y, z, block, time], i) => comp({
           Block: str(block), Priority: int(0), SubTick: long(i), Time: int(time), x: int(x), y: int(y), z: int(z),
         }))),
@@ -95,7 +101,7 @@ function makeLitematic(name, size, blocks, pendingTicks = []) {
 
 // ---- the demo circuit ----
 const blocks = [];
-const W_ = 16, D_ = 14;
+const W_ = 16, D_ = 17;
 for (let x = 0; x < W_; x++) for (let z = 0; z < D_; z++) blocks.push([x, 0, z, 'minecraft:smooth_stone']);
 const at = (x, y, z, s) => blocks.push([x, y, z, s.includes(':') ? s : 'minecraft:' + s]);
 
@@ -142,6 +148,20 @@ at(0, 1, 12, 'stone_button[face=floor,facing=east,powered=false]');
 at(1, 1, 12, 'piston[facing=east,extended=false]');
 for (let x = 2; x <= 13; x++) at(x, 1, 12, x % 2 ? 'white_wool' : 'orange_wool');
 
+// Row z=15: barrel (filled) -> hopper -> hopper -> chest -> comparator -> dust -> lamp;
+// a lever on the second hopper locks it.
+at(0, 2, 15, 'barrel[facing=up,open=false]');
+at(0, 1, 15, 'hopper[enabled=true,facing=east]');
+at(1, 1, 15, 'hopper[enabled=true,facing=east]');
+at(1, 1, 16, 'lever[face=floor,facing=south,powered=false]');
+at(2, 1, 15, 'chest[facing=north,type=single,waterlogged=false]');
+at(3, 1, 15, 'comparator[facing=west,mode=compare,powered=false]');
+at(4, 1, 15, 'redstone_wire[east=side,west=side,north=none,south=none,power=0]');
+at(5, 1, 15, 'redstone_lamp[lit=false]');
+const tileEntities = [
+  [0, 2, 15, 'minecraft:barrel', [[0, 'minecraft:stone', 64], [1, 'minecraft:ender_pearl', 16], [2, 'minecraft:iron_shovel', 1], [3, 'minecraft:redstone', 64]]],
+];
+
 const out = new URL('./redstone-demo.litematic', import.meta.url);
-writeFileSync(out, makeLitematic('redstone-demo', [W_, 3, D_], blocks, [[2, 1, 4, 'minecraft:observer', 2]]));
+writeFileSync(out, makeLitematic('redstone-demo', [W_, 3, D_], blocks, [[2, 1, 4, 'minecraft:observer', 2]], tileEntities));
 console.log('wrote', out.pathname);

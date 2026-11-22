@@ -6,6 +6,9 @@ import { openMaterialsDialog, loadItemCatalog, computeMaterialsFromCounts, decor
 import { DoubleRangeSlider } from './slider.js';
 import { FastStructureRenderer } from './chunkMesher.js';
 import { SimBridge } from './sim/SimBridge.js';
+import { ContainerDialog } from './sim/ContainerDialog.js';
+import { PlayerInventory } from './sim/PlayerInventory.js';
+import { DIRECTIONS as SIM_DIRECTIONS } from './eng/core/Direction.js';
 const { Mesh, Quad, Vertex, Vector, ShaderProgram } = deepslate;
 const { mat4: mat4Pick, vec4: vec4Pick } = glMatrix;
 import { localToWorld, nbtNum, cloneRegionWithPosition } from './validate.js';
@@ -142,7 +145,8 @@ function rayIntersectsAABB(origin, dir, min, max) {
 
 // First non-empty block along a click ray (voxel DDA). The ray is in the
 // renderer's local space (world minus `origin`); only blocks with world Y in
-// [lo, hi] count, so hidden layers can't be clicked. Returns world coords.
+// [lo, hi] count, so hidden layers can't be clicked. Returns the block's
+// world coords, the clicked face normal and the ray direction, or null.
 function pickBlockAt(canvas, clientX, clientY, viewMatrix, projMatrix, builder, origin, lo, hi) {
   if (!viewMatrix) return null;
   const { origin: o, dir } = screenPointToRay(canvas, clientX, clientY, viewMatrix, projMatrix);
@@ -151,6 +155,13 @@ function pickBlockAt(canvas, clientX, clientY, viewMatrix, projMatrix, builder, 
   const max = [b.maxX - origin[0] + 1, b.maxY - origin[1] + 1, b.maxZ - origin[2] + 1];
   const t0 = rayIntersectsAABB(o, dir, min, max);
   if (t0 === null) return null;
+  // Face through which the ray enters the bounding box (for a hit in the first cell).
+  let axis = 0, best = -Infinity;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(dir[i]) < 1e-12) continue;
+    const t = ((dir[i] > 0 ? min[i] : max[i]) - o[i]) / dir[i];
+    if (t > best) { best = t; axis = i; }
+  }
   const p = [o[0] + dir[0] * (t0 + 1e-4), o[1] + dir[1] * (t0 + 1e-4), o[2] + dir[2] * (t0 + 1e-4)];
   const cell = p.map(Math.floor);
   const step = dir.map(d => (d > 0 ? 1 : -1));
@@ -163,8 +174,12 @@ function pickBlockAt(canvas, clientX, clientY, viewMatrix, projMatrix, builder, 
   const maxSteps = (max[0] - min[0]) + (max[1] - min[1]) + (max[2] - min[2]) + 3;
   for (let s = 0; s < maxSteps; s++) {
     const wx = cell[0] + origin[0], wy = cell[1] + origin[1], wz = cell[2] + origin[2];
-    if (wy >= lo && wy <= hi && builder.getBlock(wx, wy, wz)) return [wx, wy, wz];
-    const axis = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : (tMax[1] < tMax[2] ? 1 : 2);
+    if (wy >= lo && wy <= hi && builder.getBlock(wx, wy, wz)) {
+      const face = [0, 0, 0];
+      face[axis] = -step[axis];
+      return { hit: [wx, wy, wz], face, dir };
+    }
+    axis = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : (tMax[1] < tMax[2] ? 1 : 2);
     cell[axis] += step[axis];
     tMax[axis] += tDelta[axis];
     if (cell[axis] < min[axis] - 1 || cell[axis] > max[axis]) return null;
@@ -328,7 +343,10 @@ async function init() {
     cloneGuiOpen = false,
     // Redstone simulation (src/eng via src/sim) for the structure on screen,
     // and the Regions compound it was built from.
-    simBridge = null, currentRegions = null;
+    simBridge = null, currentRegions = null,
+    // Inventory dialog for containers while simulating (created on first use),
+    // and the player's inventory/hotbar (created when a simulation starts).
+    containerDialog = null, playerInventory = null;
 
   // Shows/hides every panel section that only makes sense once a litematic
   // is loaded (region editing, stacking, size).
@@ -1480,10 +1498,10 @@ async function init() {
         renderer.drawMesh(selectionMesh, { pos: true, color: true });
         gl.enable(gl.CULL_FACE);
       }
-    }, prevCameraState ? prevCameraState.center : center, prevCameraState ? prevCameraState.viewDist : fitViewDist, (clientX, clientY, viewMatrix) => {
-      // While simulating, a click uses the block under it (lever, button, …)
-      // and never selects regions.
-      if (simBridge) { simClick(clientX, clientY, viewMatrix); return; }
+    }, prevCameraState ? prevCameraState.center : center, prevCameraState ? prevCameraState.viewDist : fitViewDist, (clientX, clientY, viewMatrix, event) => {
+      // While simulating, a click uses the block under it (lever, button, …),
+      // Shift+click breaks it, and regions are never selected.
+      if (simBridge) { simClick(clientX, clientY, viewMatrix, event?.shiftKey); return; }
       // Region selection by click is opt-in (View > Select regions by clicking),
       // so ordinary clicks don't keep selecting (e.g. the only region).
       if (!document.getElementById('toggle-region-select')?.checked) return;
@@ -1795,7 +1813,13 @@ async function init() {
       // For headless drivers and the console, like window.mevRenderer.
       window.mevSim = simBridge;
       simBridge.setTps(Number(simEls.tps.value) || 20);
-      simBridge.onStatus = renderSimStatus;
+      simBridge.onStatus = st => { renderSimStatus(st); containerDialog?.refresh(); };
+      if (!playerInventory) {
+        playerInventory = new PlayerInventory(simBridge.engine.itemList());
+        playerInventory.onChange = () => { renderHotbar(); containerDialog?.refresh(); };
+      }
+      document.getElementById('sim-hotbar').hidden = false;
+      renderHotbar();
       const { blockEntities, ticks, unknown } = simBridge.loadInfo;
       const parts = [`Loaded ${blockEntities} block entities, ${ticks} pending ticks.`];
       if (unknown.length) parts.push(`Unknown blocks (treated as air): ${unknown.map(([n]) => n.replace('minecraft:', '')).join(', ')}`);
@@ -1810,6 +1834,9 @@ async function init() {
 
   // Reads the DOM directly: buildAndRender may call this before simEls exists.
   function stopSimulation() {
+    containerDialog?.close();
+    const hotbar = document.getElementById('sim-hotbar');
+    if (hotbar) hotbar.hidden = true;
     simBridge?.dispose();
     simBridge = null;
     window.mevSim = null;
@@ -1821,12 +1848,89 @@ async function init() {
     if (info) info.textContent = '';
   }
 
-  // Click in the 3D view while simulating: use the clicked block if it reacts.
-  function simClick(clientX, clientY, viewMatrix) {
+  function openContainerDialog(pos) {
+    containerDialog ??= new ContainerDialog();
+    const [x, y, z] = pos;
+    containerDialog.open({
+      view: () => simBridge?.getContainer(x, y, z) ?? null,
+      setSlot: (i, stack) => simBridge?.setContainerSlot(x, y, z, i, stack),
+      add: stack => simBridge?.addToContainer(x, y, z, stack) ?? stack.count,
+      clear: () => simBridge?.clearContainer(x, y, z),
+      label: `${x} ${y} ${z}`,
+    }, itemCatalog, simBridge.engine.itemList());
+  }
+
+  function openInventory() {
+    if (!simBridge || !playerInventory) return;
+    containerDialog ??= new ContainerDialog();
+    if (containerDialog.isOpen && containerDialog.target === playerInventory) { containerDialog.close(); return; }
+    containerDialog.open(playerInventory, itemCatalog, simBridge.engine.itemList());
+  }
+
+  function hotbarIcon(id) {
+    const entry = itemCatalog?.byId.get(id.replace('minecraft:', ''));
+    const style = entry ? materialIconStyle({ atlasIndex: entry.i }, itemCatalog) : null;
+    return `<span class="materials-icon${style ? '' : ' missing'}"${style ? ` style='${style}'` : ''}></span>`;
+  }
+
+  function renderHotbar() {
+    if (!playerInventory) return;
+    const slots = document.getElementById('sim-hotbar-slots');
+    slots.innerHTML = playerInventory.slots.slice(0, 9).map((s, i) => `
+      <button type="button" class="hotbar-slot${i === playerInventory.active ? ' active' : ''}" data-hotbar="${i}"
+        title="${s ? esc(itemCatalog?.byId.get(s.id.replace('minecraft:', ''))?.d ?? s.id) : 'empty'} (${i + 1})">
+        ${s ? hotbarIcon(s.id) + (s.count > 1 ? `<span class="inv-count">${s.count}</span>` : '') : ''}
+        <span class="hotbar-key">${i + 1}</span>
+      </button>`).join('');
+    const sel = playerInventory.slots[playerInventory.active];
+    document.getElementById('sim-hotbar-name').textContent = sel
+      ? (itemCatalog?.byId.get(sel.id.replace('minecraft:', ''))?.d ?? sel.id.replace('minecraft:', '')) : '';
+  }
+
+  document.getElementById('sim-hotbar-slots').addEventListener('click', e => {
+    const b = e.target.closest('[data-hotbar]');
+    if (b) playerInventory?.select(Number(b.dataset.hotbar));
+  });
+
+  // Right-click: place the hotbar item; middle-click: pick block (Shift+left-click breaks, see simClick).
+  const faceDirection = n => SIM_DIRECTIONS.find(d => d.dx === n[0] && d.dy === n[1] && d.dz === n[2]);
+  function simPick(e) {
+    if (!simBridge || !currentCamera?.lastViewMatrix) return null;
     const view = currentRenderer.mainView;
-    const hit = pickBlockAt(canvas, clientX, clientY, viewMatrix, getActiveProjMatrix(),
+    return pickBlockAt(canvas, e.clientX, e.clientY, currentCamera.lastViewMatrix, getActiveProjMatrix(),
       currentBuilder, currentRenderer.mesher.origin, view.lo, view.hi);
-    if (!hit || !simBridge.isUsable(...hit)) return false;
+  }
+  canvas.addEventListener('contextmenu', e => {
+    if (!simBridge) return;
+    e.preventDefault();
+    const pick = simPick(e);
+    if (!pick) return;
+    const item = playerInventory?.selectedItem;
+    if (item) simBridge.placeItem(...pick.hit, faceDirection(pick.face), item, pick.dir);
+  });
+  canvas.addEventListener('mousedown', e => { if (simBridge && e.button === 1) e.preventDefault(); }); // no autoscroll
+  canvas.addEventListener('auxclick', e => {
+    if (!simBridge || e.button !== 1) return;
+    e.preventDefault();
+    const pick = simPick(e);
+    const item = pick && simBridge.itemForBlock(...pick.hit);
+    if (item) playerInventory?.pick(item);
+  });
+
+  // Click in the 3D view while simulating: containers open their inventory,
+  // usable blocks (lever, button, ...) are used.
+  function simClick(clientX, clientY, viewMatrix, breakBlock = false) {
+    const view = currentRenderer.mainView;
+    const pick = pickBlockAt(canvas, clientX, clientY, viewMatrix, getActiveProjMatrix(),
+      currentBuilder, currentRenderer.mesher.origin, view.lo, view.hi);
+    if (!pick) return false;
+    const hit = pick.hit;
+    if (breakBlock) { simBridge.destroy(...hit); return true; }
+    if (simBridge.isContainer(...hit)) {
+      openContainerDialog(hit);
+      return true;
+    }
+    if (!simBridge.isUsable(...hit)) return false;
     simBridge.use(...hit);
     return true;
   }
@@ -1857,6 +1961,8 @@ async function init() {
     if (!simBridge) return;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key >= '1' && e.key <= '9') { e.preventDefault(); playerInventory?.select(Number(e.key) - 1); return; }
+    if (e.key === 'e' || e.key === 'E') { e.preventDefault(); openInventory(); return; }
     if (e.key === 'p' || e.key === 'P') { e.preventDefault(); simEls.play.click(); }
     else if (e.key === '.') { e.preventDefault(); simEls.step.click(); }
     else if (e.key === ',') { e.preventDefault(); simEls.micro.click(); }

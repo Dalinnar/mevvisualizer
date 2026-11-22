@@ -1,7 +1,7 @@
 // Converts the BlockDump output (generated from the real Minecraft server, see
 // docs/redstone-engine.md §3) into the compact registry data the engine loads.
 //
-//   node scripts/eng/gen-blocks.mjs <blockdata.json> [reports/blocks.json] [tags/block dir]
+//   node scripts/eng/gen-blocks.mjs <blockdata.json> [reports/blocks.json] [tags/block dir] [item components dir]
 //
 // The optional vanilla report is used to verify that state ids follow the
 // mixed-radix layout the engine relies on. The tags dir is
@@ -11,9 +11,9 @@ import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const [dumpPath, reportPath, tagsDir] = process.argv.slice(2);
+const [dumpPath, reportPath, tagsDir, itemComponentsDir] = process.argv.slice(2);
 if (!dumpPath) {
-  console.error('usage: node scripts/eng/gen-blocks.mjs <blockdata.json> [reports/blocks.json] [data/minecraft/tags/block]');
+  console.error('usage: node scripts/eng/gen-blocks.mjs <blockdata.json> [reports/blocks.json] [data/minecraft/tags/block] [reports/minecraft/components/item]');
   process.exit(1);
 }
 
@@ -97,8 +97,25 @@ if (tagsDir) {
   console.log(`resolved ${Object.keys(tags).length} block tags`);
 }
 
+// Items: [name, maxStackSize, placed block id or -1]. Stack sizes come from the
+// vanilla component report (generated/reports/minecraft/components/item).
+const items = [];
+if (dump.items) {
+  const blockIdByName = new Map(blocks.map((b, i) => [b.name, i]));
+  for (const [name, placed] of dump.items) {
+    let max = 64;
+    if (itemComponentsDir) {
+      const j = JSON.parse(readFileSync(join(itemComponentsDir, name.replace('minecraft:', '') + '.json'), 'utf8'));
+      max = (j.components || j)['minecraft:max_stack_size'] ?? 1;
+    }
+    items.push([name, max, placed ? blockIdByName.get(placed) ?? -1 : -1]);
+  }
+  console.log(`items: ${items.length}${itemComponentsDir ? '' : ' (no component report: stack sizes default to 64)'}`);
+}
+
 const out = {
   version: dump.version,
+  items,
   tags,
   directions: dump.directions,
   supportTypes: dump.supportTypes,

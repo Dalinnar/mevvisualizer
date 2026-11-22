@@ -107,6 +107,12 @@ export class Registry {
     /** @type {Map<string, Set<number>>} block tag (no namespace) -> block ids */
     this.tags = new Map(Object.entries(data.tags || {}).map(([k, ids]) => [k, new Set(ids)]));
 
+    /** @type {Map<string, {name:string, maxStackSize:number, block:any}>} */
+    this.items = new Map();
+    for (const [name, maxStackSize, blockId] of data.items || []) {
+      this.items.set(name, { name, maxStackSize, block: blockId >= 0 ? this.blocks[blockId] : null });
+    }
+
     this.AIR = this.byName.get('minecraft:air').defaultStateId;
     this.VOID_AIR = this.byName.get('minecraft:void_air').defaultStateId;
   }

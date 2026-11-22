@@ -323,6 +323,14 @@ var mevrenderer = (() => {
         this.blockTotal--;
       }
       chunk.data[i] = p;
+      if (p) {
+        if (wx < this.minX) this.minX = wx;
+        if (wx > this.maxX) this.maxX = wx;
+        if (wy < this.minY) this.minY = wy;
+        if (wy > this.maxY) this.maxY = wy;
+        if (wz < this.minZ) this.minZ = wz;
+        if (wz > this.maxZ) this.maxZ = wz;
+      }
     }
     // Adds a region synchronously.
     addRegionBlocks(regionName, region) {

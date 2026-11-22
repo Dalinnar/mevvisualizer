@@ -142,7 +142,9 @@
               </div>
               <div id="sim-status" class="status-line"></div>
               <div id="sim-last-step" class="status-line sim-last-step"></div>
-              <p class="hint">Click levers, buttons, repeaters, comparators and note blocks in the 3D view to use them.</p>
+              <p class="hint">Click: use levers, buttons, repeaters, comparators, note blocks; open containers.<br>
+                Right-click: place the hotbar item · Shift+click: break · Middle-click: pick block.<br>
+                <span class="hud-key">1</span>–<span class="hud-key">9</span> hotbar · <span class="hud-key">E</span> inventory</p>
               <div id="sim-load-info" class="status-line"></div>
             </div>
           </div>
@@ -189,6 +191,11 @@
             <span>mine<span class="accent">mev</span> renderer</span>
           </div>
           <canvas id="structure-display" width="600" height="400"></canvas>
+          <!-- Redstone simulation: hotbar (1-9 select, E inventory, right-click place, shift+click break, middle-click pick) -->
+          <div id="sim-hotbar" class="sim-hotbar" hidden>
+            <div id="sim-hotbar-slots" class="sim-hotbar-slots"></div>
+            <div id="sim-hotbar-name" class="sim-hotbar-name"></div>
+          </div>
 
           <!-- ============ VIEW TOOLBAR (orthographic presets) ============ -->
           <div id="view-toolbar" class="view-toolbar">
