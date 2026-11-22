@@ -145,8 +145,12 @@ placement origin) so a build is simulated at its real coordinates.
 | **M1** | Tick loop, LevelTicks, NeighborUpdater, block events, BE tickers. Blocks: redstone wire, torch (+ wall, burnout), repeater (lock), comparator (+BE, compare/subtract), observer, lever, button, redstone block, lamp, target, note block. Renderer bridge: play/pause/step/TPS, live mesh updates, click to use levers/buttons | done (unit tests + manual checks 1–9 matched vanilla) |
 | **M2** | Pistons: `PistonBaseBlock`, `PistonStructureResolver` (12 limit, slime/honey), `MovingPistonBlock` + `PistonMovingBlockEntity` (B36), QC, 0-tick behaviour; animated moving blocks in the viewer | done except entity pushing (needs M5); awaiting manual checks |
 | **M3** | Items + containers: ItemStack (id/count/max stack from the vanilla component report), hopper (cooldowns, push before pull, skip-a-tick rule), dropper, dispenser (default behaviour), chest/trapped/copper/double chest, barrel, shulker box, comparator reading containers (blocked chests read 0); inventory dialog in the viewer | done for these blocks; awaiting manual checks |
+| **M3.5** | Rails: `BaseRailBlock`/`RailState` (connections, slopes, T-junction switching), powered and activator rails (8-rail propagation), detector rail (block side; minecarts need M5). Composter: levels, compostable chances from the item component + `context_int_provider` data, ready tick, comparator output, hopper/dropper containers (input from the top, bone meal out of the bottom) | done (unit tests) |
+| **M3.6** | Doors (wooden, copper incl. weathered/waxed, iron), trapdoors, fence gates: redstone open/close (either door half, same-door updates ignored), hand use per `BlockSetType.canOpenByHand`, placement (two-block doors, hinge rules, trapdoor half from the click point, fence gate `in_wall`, gates opening away from the player) | done (unit tests) |
+| **M3.7** | Copper bulb; crafter (trigger, crafting state, disabled slots, hopper fill rule, comparator; no recipes: any filled grid takes one item per slot, nothing is produced); bell; redstone ore + **random ticks** (vanilla `getBlockRandomPos` LCG, shuffled chunks, `randomTickSpeed`); tripwire hook + string (attach/power across 41 blocks; a click stands in for an entity); daylight detector (overworld day timeline: sky light keyframes + eased sun angle, `Mth.cos` table; sky light approximated as 15 under open sky); comparator readouts: cauldrons (buckets/bottles), cake, candle cake, respawn anchor, end portal frame, beehive, jukebox (disc signal 15 while playing, song length from data), decorated pot; furnaces: full port with the vanilla smelting/blasting/smoking recipes and fuel burn times from the data (blast furnace/smoker 2x speed, lava bucket leaves a bucket, lit state, cook timer); brewing stand (hopper slot rules, reagent checks, blaze powder fuel, comparator; no brewing). Every block entity is created on load | done (unit tests) |
+| **M3.8** | Leaves (`LeavesBlock`): distance to the nearest log / `#prevents_nearby_leaf_decay` block via 1 gt scheduled ticks (changes spread one block per game tick, observers see each step), persistent when player-placed, decay at distance 7 on random ticks | done (unit tests) |
 | **M4** | Comparison harness vs the real 26.3 server (Fabric/Carpet mod that loads a schematic, steps ticks, dumps states); a contraption test corpus | todo |
-| **M5** | Entities that matter for redstone: items, TNT, falling blocks, minecarts, pressure plates/tripwire detection | todo |
+| **M5** | Entities that matter for redstone: items, TNT, explosions, falling blocks, pistons moving entities, minecarts, pressure plates/tripwire detection (plan in section 7) | planned |
 | **M6** | Optimization: numeric positions without per-call allocation, typed-array storage, Worker, dirty-region meshing | todo |
 
 ## 6. What we have / what we are missing
@@ -159,22 +163,31 @@ placement origin) so a build is simulated at its real coordinates.
 - [x] Viewer integration: Redstone simulation panel, play/pause/+1 tick/+1 step, click to use, live re-meshing
 - [x] M3 containers: ItemStack, HopperBlockEntity (exact cooldown rules), chest/double chest/trapped/copper, barrel, shulker box, dropper, dispenser (default behaviour), comparator container signal; inventory dialog (64/16/unstackable quick picks, search, set/add/fill/clear)
 - [x] Player interaction: inventory (36 slots) + hotbar, right-click placement with vanilla getStateForPlacement rules (clicked face, look direction; torches → wall torches, levers/buttons attach to the clicked face, diodes/observers/pistons/hoppers/dispensers oriented like the game, canSurvive check), shift+left-click break, middle-click pick block (creative: stacks are not used up)
+- [x] Rails (rail, powered, activator, detector block side) and composter (levels, random compost chance, ready after 20 gt, comparator, hopper in/out, right-click with compostables)
+- [x] Doors, trapdoors, fence gates (all wood/copper/iron variants): power, hand use, vanilla placement (hinge, click-height half, in_wall)
+- [x] Copper bulb, crafter, bell, redstone ore, tripwire, daylight detector (time-of-day control in the viewer when one exists), cauldrons, cake, respawn anchor, end portal frame, beehive, jukebox, decorated pot, furnaces, brewing stand (see M3.7); random ticks
+- [x] Leaves: distance updates (leaf BUDs / observer chains) and decay
 - [x] M2 pistons: PistonBaseBlock (QC, events 0/1/2), PistonStructureResolver (12 limit, slime/honey, collision reorder), PistonHeadBlock, MovingPistonBlock, PistonMovingBlockEntity (B36, finalTick, 3-tick move), per-position ticker rebinding like LevelChunk, locational deleteAfterMove (JavaHashMap); interpolated moving-block rendering
 
 ### Missing (known gaps, roughly in priority order)
 - [ ] **Comparison oracle** (M4). Until it exists, "1:1" means "ported line by line", not "verified".
-- [ ] Remaining containers / analog blocks: furnaces (smelting, fuel, slot rules), brewing stand, crafter, composter, jukebox, chiseled bookshelf, lectern, decorated pot, beehive, cake, cauldrons, respawn anchor, end portal frame.
+- [ ] Recipes: crafter products and brewing (the data is in `data/minecraft/recipe`); furnace experience. Lectern and chiseled bookshelf.
+- [ ] Sky light engine (daylight detectors use open-sky = 15, any opaque block above = 0), weather.
 - [ ] Dispenser item behaviours (placing blocks/shulkers, buckets, bone meal, projectiles, …): every item currently uses the default "drop" behaviour, and dropped items vanish until item entities exist.
 - [ ] Trapped chest signal (needs players viewing it) and container minecarts.
 - [ ] Item rendering in the 3D view (items in hoppers are visible in the inventory dialog only).
 - [ ] Entities (M5): pistons pushing/launching entities (slime bounce, honey drag), item entities, TNT, minecarts, falling blocks, pressure plates, tripwire,
       detector rails, item frames (comparator reads them), arrows on buttons/targets.
-- [ ] Rails (powered/activator propagation), daylight detector, sculk sensors,
-      calibrated sculk, lightning rod, bells, doors/trapdoors/fence gates (redstone-powered),
-      copper bulb, crafter, trial blocks, lectern, jukebox, cauldron/composter analog output.
+- [ ] Detector rail pressing and comparator reading (needs minecarts), daylight detector, sculk sensors,
+      calibrated sculk, lightning rod, bells,
+      copper bulb, crafter, trial blocks, lectern, jukebox, cauldron analog output.
+- [ ] Right-click with an item only runs `useItemOn` for blocks that port it (composter); vanilla
+      also falls back to `useWithoutItem` (e.g. a lever toggles even with a block in hand).
+- [ ] Copper weathering of doors/trapdoors (random ticks), wind charges and explosions toggling
+      doors/trapdoors/fence gates (need M5).
 - [ ] Fluids and fluid ticks (water/lava flow, waterlogging updates).
-- [ ] Random ticks (crop/sapling growth, budding, …) and the vanilla RNG (`LegacyRandomSource`
-      seeding) where order or outcomes depend on it.
+- [ ] Random-tick behaviours of other blocks (crops, saplings, copper weathering, budding amethyst, …):
+      the random-tick loop exists, but only redstone ore reacts. RNG matches vanilla in algorithm, not seed.
 - [ ] Block tags: generated from `data/minecraft/tags/block` (needed e.g. by
       `canSupportCenter` with `UNSTABLE_BOTTOM_CENTER`, rails, pistons).
 - [ ] Block shapes (collision and support boxes) for entities; we currently only have sturdy-face bits.
@@ -188,3 +201,123 @@ placement origin) so a build is simulated at its real coordinates.
 - [ ] Litematic edge cases: blocks unknown to 26.3 (old names) currently become air and are reported.
 - [ ] Placement rules for less common blocks (stairs shape, slabs merging into doubles, doors, beds, rails' shape, double chests forming on placement, signs/banners/heads).
 - [ ] Performance work (M6).
+
+## 7. M5 plan: entities (items, primed TNT, then minecarts)
+
+Planned from the decompiled 26.3 source; nothing is coded yet. Order: **5a** base
+entity system + item entities + primed TNT, **5b** explosions, **5c** pistons
+moving entities, **5d** minecarts and rails. Mobs are out of scope.
+
+### 7.1 What vanilla does (the facts the port has to reproduce)
+
+**Where entities tick.** `ServerLevel.tick`: after block events and `handlingTick = false`,
+`entityTickList.forEach(...)` ticks every entity, then `tickBlockEntities()`. Our
+`tickSteps()` already has an empty "entities" phase in the right place.
+
+**Entity tick order** (`EntityTickList`): an `Int2ObjectLinkedOpenHashMap` keyed by entity id,
+so entities tick in the order they were *added* (spawn order in a loaded area). An entity
+spawned *during* the entity loop is not ticked that tick (`ensureActiveIsNotIterated` copies
+the map and the loop keeps iterating the old one). Removed entities are skipped through `isRemoved()`.
+
+**Entity ids** come from a global counter. They are observable: an item resting on the ground
+only runs `move()` when `(tickCount + id) % 4 == 0`.
+
+**Entity lookups** (`getEntitiesOfClass`, used by item merging, hopper pickup, explosions,
+pressure plates). They go section by section (16³ sections, `EntitySectionStorage.forEachAccessibleNonEmptySection`):
+- x from low to high;
+- then the sorted section keys (`SectionPos.asLong` packing, so negative z/y sort *after*
+  positive ones);
+- inside a section, insertion order (`ClassInstanceMultiMap` lists).
+
+The search box grows by 2 blocks horizontally and 4 blocks down. This order is locational,
+and it decides which item a hopper takes first and which item stack merges into which.
+
+**Movement** (`Entity.move`, about 120 lines):
+- collision against block collision shapes plus "hard" entities (boats, shulkers, minecarts);
+- axis order Y first, then the larger of X/Z;
+- step-up, `onGround`, horizontal/vertical collision flags;
+- bounce restitution (slime), block speed factor (soul sand, honey);
+- `applyEffectsFromBlocks`: `stepOn`, `entityInside` along the movement path (pressure
+  plates, tripwire, detector rails react here).
+
+Float constants must stay floats (`0.98F` air drag, `0.6F` friction): use `Math.fround`
+wherever Java mixes float into double.
+
+**PrimedTnt.tick:**
+1. Apply gravity (0.04).
+2. `move`, then `applyEffectsFromBlocks`.
+3. Multiply velocity by 0.98; on the ground, multiply by (0.7, -0.5, 0.7).
+4. `fuse--`; at `fuse <= 0`, discard, then explode at (x, y + 0.0625, z), power 4.
+
+Spawn: position at the block center, random angle velocity `(-sin·0.02, 0.2, -cos·0.02)`,
+fuse 80. TNT destroyed by an explosion gets a short fuse: `nextInt(fuse/4) + fuse/8`.
+
+**ItemEntity.tick:**
+1. Gravity, or water/lava movement (needs fluids, see 7.4).
+2. If stuck inside a block, `noPhysics` and move toward the closest free space.
+3. Resting on the ground: skip `move` 3 ticks out of 4 (see ids above).
+4. Friction: block friction × 0.98 on the ground.
+5. Merge with nearby items every 2 ticks when it moved to another block, otherwise every
+   40 ticks; the smaller stack merges into the larger one.
+6. Pickup delay; despawn at age 6000.
+
+Spawn velocity is random `(±0.1, 0.2, ±0.1)` from the entity's own random.
+
+**Hopper pickup**: `getItemsAtAndAbove`, an AABB of 16×11 px from the hopper top up to y+2
+(`Hopper.SUCK_AABB`). It only runs in `suckInItems` when there is no container above.
+
+**ServerExplosion.explode:**
+1. 16³ edge rays, each starting with `radius·(0.7 + rand·0.6)`, stepping 0.3 and losing
+   0.225 per step plus `(resistance + 0.3)·0.3`.
+2. Entities: exposure from `getSeenPercent`, which ray-casts against collision shapes;
+   knockback `(1 - dist)·exposure`.
+3. Blocks: `Util.shuffle` with the level random, `onExplosionHit` (TNT primes, the others
+   are destroyed with drops), drops merged up to 16 per stack.
+4. Fire: only when `fire` is set; TNT does not set it.
+
+### 7.2 New data we need (BlockDump additions)
+
+- **Collision shapes per state** (`getCollisionShape` with an empty context) as boxes. The
+  shape of a B36 moving block comes from its block entity, not the data. Context-dependent
+  shapes (scaffolding, powder snow) are special cases in code.
+- **Explosion resistance**, **friction**, **speed factor**, **bounce restitution**
+  (slime/bed) per block.
+- **Block drops** for explosions: a simple table generated from the loot tables
+  (`survives_explosion` / `explosion_decay`).
+
+### 7.3 Code layout
+
+| File | Contents |
+|---|---|
+| `src/eng/phys/AABB.js`, `VoxelShape.js`, `Shapes.js` | boxes, the per-axis `collide` with vanilla's 1e-7 epsilon, `clip` (ray vs shapes) for explosions |
+| `src/eng/entity/Entity.js` | position, delta movement, bounding box, id, tickCount, `move`, gravity, `onGround`, `applyEffectsFromBlocks` |
+| `src/eng/entity/ItemEntity.js`, `PrimedTnt.js` (5a), `FallingBlockEntity.js` (suggested, small and redstone-relevant) | the entities |
+| `src/eng/level/EntityStorage.js` | tick list (linked map by id, copy-on-iterate rule); section storage with the vanilla iteration order; `getEntities(aabb, class)` |
+| `src/eng/level/Explosion.js` | 5b |
+| `src/eng/blocks/TntBlock.js` | primes when powered on placement or by a neighbour update; `wasExploded` |
+
+Other code that changes:
+- **Dispenser**: TNT behaviour; the default behaviour spawns a real item entity.
+- **Hopper**: `suckInItems` picks up item entities.
+- **I/O**: litematic `Entities` (TNT and items saved in schematics).
+
+### 7.4 Out of 5a or depending on other milestones
+
+- Items in water streams need fluids (a separate milestone). Until then, water acts like air for entities.
+- Pressure plates, tripwire and target blocks hit by projectiles come right after 5a, since
+  they only need `entityInside` and entity lookups.
+- Mobs, players and damage are not modelled. Explosions destroy items and push TNT/items only.
+
+### 7.5 Viewer
+
+- TNT is drawn as a TNT block, flashing white every 5 ticks like the game.
+- Items are drawn as small item icons or cubes.
+- Positions are interpolated between ticks with `partialTick` (the same path as moving piston blocks).
+- An entity count appears in the status line; clicking an item shows its stack.
+
+### 7.6 Known approximations
+
+- The world random (`LegacyRandomSource` seeded from the clock) cannot match a real world
+  run, so random outcomes (TNT spawn angle, explosion rays, item spread) match vanilla in
+  distribution only. We use seeded randoms so runs repeat.
+- Java `Math.sin` vs JS `Math.sin` may differ in the last bit. `Mth.sin` (lookup table) is ported exactly where vanilla uses it.
