@@ -91,6 +91,7 @@ export class ContainerDialog {
         <button id="inv-add" title="Add to the first slots that fit">Add</button>
         <button id="inv-fill" title="Fill every slot with full stacks">Fill all</button>
         <button id="inv-clear-slot" title="Empty the selected slot">Empty slot</button>
+        <button id="inv-lock" title="Disable / enable the selected slot (crafter: only empty slots can be disabled)" hidden>Lock slot</button>
         <button id="inv-clear" class="btn-quiet-danger" title="Empty the whole container">Clear all</button>
       </div>`;
     document.body.appendChild(el);
@@ -141,6 +142,11 @@ export class ContainerDialog {
     });
     $('inv-clear-slot').addEventListener('click', () => {
       this.target.setSlot(this.selectedSlot, null);
+      this.renderSlots();
+    });
+    $('inv-lock').addEventListener('click', () => {
+      if (this.selectedSlot == null || !this.target.toggleSlot) return;
+      this.target.toggleSlot(this.selectedSlot);
       this.renderSlots();
     });
     $('inv-clear').addEventListener('click', () => {
@@ -196,12 +202,14 @@ export class ContainerDialog {
     const order = c.layout === 'player'
       ? [...Array.from({ length: 27 }, (_, i) => i + 9), ...Array.from({ length: 9 }, (_, i) => i)]
       : c.slots.map((_, i) => i);
+    this.el.querySelector('#inv-lock').hidden = !this.target.toggleSlot || !c.disabled;
     grid.innerHTML = order.map(i => {
       const s = c.slots[i];
       const hotbar = c.layout === 'player' && i < 9;
+      const locked = !!c.disabled?.[i];
       return `
-      <div class="inv-slot${i === this.selectedSlot ? ' selected' : ''}${hotbar && i === 0 ? ' hotbar-first' : ''}${hotbar && i === c.active ? ' active' : ''}" data-slot="${i}" role="gridcell"
-        title="${s ? esc(`${this.displayName(s.id)} × ${s.count} (stacks to ${s.max})`) : hotbar ? `Hotbar ${i + 1}` : `Slot ${i}`}">
+      <div class="inv-slot${locked ? ' locked' : ''}${i === this.selectedSlot ? ' selected' : ''}${hotbar && i === 0 ? ' hotbar-first' : ''}${hotbar && i === c.active ? ' active' : ''}" data-slot="${i}" role="gridcell"
+        title="${s ? esc(`${this.displayName(s.id)} × ${s.count} (stacks to ${s.max})`) : locked ? `Slot ${i} (disabled)` : hotbar ? `Hotbar ${i + 1}` : `Slot ${i}`}">
         ${s ? this.iconHtml(s.id) + (s.count > 1 ? `<span class="inv-count">${s.count}</span>` : '') : ''}
       </div>`;
     }).join('');

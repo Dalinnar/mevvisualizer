@@ -7,6 +7,7 @@
 import { Engine } from '../eng/Engine.js';
 import { loadFromStructureBuilder, loadRegionExtras } from '../eng/io/litematic.js';
 import { PistonMovingBlockEntity } from '../eng/blockentity/PistonMovingBlockEntity.js';
+import { DaylightDetectorBlockEntity } from '../eng/blocks/MiscRedstoneBlocks.js';
 
 const num = tag => Number(tag?.value ?? tag);
 
@@ -67,6 +68,7 @@ export class SimBridge {
     if (b36.length) renderer.invalidateBlocks(b36);
     bridge.updateMovingBlocks();
     bridge.loadInfo = { blockEntities, ticks, unknown: [...engine.unknownBlocks.entries()] };
+    bridge._daylight = bridge.hasDaylightDetector();
     return bridge;
   }
 
@@ -143,10 +145,14 @@ export class SimBridge {
     return this.lastStep;
   }
 
-  /** Player right-click on a block (viewer/builder coordinates). */
-  use(x, y, z) {
+  /**
+   * Player click on a block (viewer/builder coordinates); look = view direction,
+   * face = clicked Direction, click = clicked point (viewer coords).
+   */
+  use(x, y, z, look = null, face = null, click = null) {
     const [ox, oy, oz] = this.offset;
-    const ok = this.engine.use(x + ox, y + oy, z + oz);
+    const engineClick = click && [click[0] + ox, click[1] + oy, click[2] + oz];
+    const ok = this.engine.use(x + ox, y + oy, z + oz, look, face, engineClick);
     this.sync();
     return ok;
   }
@@ -158,12 +164,17 @@ export class SimBridge {
   getContainer(x, y, z) { return this.engine.getContainer(...this._e(x, y, z)); }
   setContainerSlot(x, y, z, slot, stack) { const r = this.engine.setContainerSlot(...this._e(x, y, z), slot, stack); this.sync(); return r; }
   addToContainer(x, y, z, stack) { const r = this.engine.addToContainer(...this._e(x, y, z), stack); this.sync(); return r; }
+  toggleContainerSlot(x, y, z, slot) { const r = this.engine.toggleContainerSlot(...this._e(x, y, z), slot); this.sync(); return r; }
   clearContainer(x, y, z) { const r = this.engine.clearContainer(...this._e(x, y, z)); this.sync(); return r; }
 
-  /** Player places an item against `face` of the block at viewer coords; returns viewer coords or null. */
-  placeItem(x, y, z, face, itemId, look) {
+  /**
+   * Player places an item against `face` of the block at viewer coords; `click`
+   * is the clicked point in viewer coords. Returns viewer coords or null.
+   */
+  placeItem(x, y, z, face, itemId, look, click = null) {
     const [ox, oy, oz] = this.offset;
-    const at = this.engine.placeItem(x + ox, y + oy, z + oz, face, itemId, look);
+    const engineClick = click && [click[0] + ox, click[1] + oy, click[2] + oz];
+    const at = this.engine.placeItem(x + ox, y + oy, z + oz, face, itemId, look, engineClick);
     this.sync();
     return at && [at.x - ox, at.y - oy, at.z - oz];
   }
@@ -176,6 +187,20 @@ export class SimBridge {
   }
 
   itemForBlock(x, y, z) { return this.engine.itemForBlock(...this._e(x, y, z)); }
+
+  /** Whether the world has a daylight detector (the viewer then shows a time-of-day control). */
+  hasDaylightDetector() {
+    return this.engine.level.blockEntitiesOf(DaylightDetectorBlockEntity).length > 0;
+  }
+
+  /** Time of day (0-23999, 6000 = noon) and whether it advances while playing. */
+  get dayTime() { return this.engine.level.dayTime; }
+  setDayTime(t, cycle = this.engine.level.daylightCycle) {
+    const level = this.engine.level;
+    level.dayTime = ((Math.round(t) % 24000) + 24000) % 24000;
+    level.daylightCycle = cycle;
+    this.status();
+  }
 
   isUsable(x, y, z) {
     const [ox, oy, oz] = this.offset;
@@ -259,6 +284,7 @@ export class SimBridge {
         positions.push([x, y, z]);
       }
       this.renderer.invalidateBlocks(positions);
+      this._daylight = this.hasDaylightDetector();
     }
     this.updateMovingBlocks();
     if (changes.length || this.movingCount) this.redraw();
@@ -274,6 +300,9 @@ export class SimBridge {
       midTick: this.engine.midTick,
       lastStep: this.lastStep,
       pendingTicks: this.engine.level.blockTicks.count(),
+      dayTime: this.engine.level.dayTime,
+      daylightCycle: this.engine.level.daylightCycle,
+      hasDaylight: !!this._daylight,
     });
   }
 }

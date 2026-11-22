@@ -140,6 +140,11 @@
                 <input id="sim-origin-y" type="number" step="1" value="0" aria-label="World Y">
                 <input id="sim-origin-z" type="number" step="1" value="0" aria-label="World Z">
               </div>
+              <div id="sim-daylight" class="sim-daylight" hidden title="Time of day for daylight detectors (shown because this build has one). 6000 = noon, 18000 = midnight.">
+                <label>Time <input id="sim-daytime" type="range" min="0" max="23999" step="100" value="6000"></label>
+                <span id="sim-daytime-label" class="sim-daytime-label"></span>
+                <label class="sim-daycycle"><input type="checkbox" id="sim-daycycle"> cycle</label>
+              </div>
               <div id="sim-status" class="status-line"></div>
               <div id="sim-last-step" class="status-line sim-last-step"></div>
               <p class="hint">Click: use levers, buttons, repeaters, comparators, note blocks; open containers.<br>

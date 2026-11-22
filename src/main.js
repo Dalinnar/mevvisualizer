@@ -146,7 +146,8 @@ function rayIntersectsAABB(origin, dir, min, max) {
 // First non-empty block along a click ray (voxel DDA). The ray is in the
 // renderer's local space (world minus `origin`); only blocks with world Y in
 // [lo, hi] count, so hidden layers can't be clicked. Returns the block's
-// world coords, the clicked face normal and the ray direction, or null.
+// world coords, the clicked face normal, the ray direction and the clicked
+// point (world coords), or null.
 function pickBlockAt(canvas, clientX, clientY, viewMatrix, projMatrix, builder, origin, lo, hi) {
   if (!viewMatrix) return null;
   const { origin: o, dir } = screenPointToRay(canvas, clientX, clientY, viewMatrix, projMatrix);
@@ -172,15 +173,20 @@ function pickBlockAt(canvas, clientX, clientY, viewMatrix, projMatrix, builder, 
     return (next - p[i]) / d;
   });
   const maxSteps = (max[0] - min[0]) + (max[1] - min[1]) + (max[2] - min[2]) + 3;
+  let tEnter = 0; // ray parameter (from p) where it entered the current cell
   for (let s = 0; s < maxSteps; s++) {
     const wx = cell[0] + origin[0], wy = cell[1] + origin[1], wz = cell[2] + origin[2];
     if (wy >= lo && wy <= hi && builder.getBlock(wx, wy, wz)) {
       const face = [0, 0, 0];
       face[axis] = -step[axis];
-      return { hit: [wx, wy, wz], face, dir };
+      // Clicked point in world coordinates, on the entered face of the cell.
+      const at = p.map((v, i) => v + dir[i] * tEnter + origin[i]);
+      at[axis] = cell[axis] + origin[axis] + (step[axis] > 0 ? 0 : 1);
+      return { hit: [wx, wy, wz], face, dir, at };
     }
     axis = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : (tMax[1] < tMax[2] ? 1 : 2);
     cell[axis] += step[axis];
+    tEnter = tMax[axis];
     tMax[axis] += tDelta[axis];
     if (cell[axis] < min[axis] - 1 || cell[axis] > max[axis]) return null;
   }
@@ -1774,6 +1780,10 @@ async function init() {
     loadInfo: document.getElementById('sim-load-info'),
     origin: ['x', 'y', 'z'].map(a => document.getElementById(`sim-origin-${a}`)),
     reset: document.getElementById('sim-reset'),
+    daylight: document.getElementById('sim-daylight'),
+    dayTime: document.getElementById('sim-daytime'),
+    dayTimeLabel: document.getElementById('sim-daytime-label'),
+    dayCycle: document.getElementById('sim-daycycle'),
   };
   const simOrigin = () => simEls.origin.map(i => Math.trunc(Number(i.value)) || 0);
 
@@ -1785,6 +1795,7 @@ async function init() {
       case 'start': return `tick ${s.time} started`;
       case 'blockTick': return `scheduled tick${name}${at} (priority ${s.priority})`;
       case 'blockTicksDone': return 'scheduled ticks done';
+      case 'randomTicksDone': return 'random ticks done';
       case 'blockEvent': return `block event${name}${at} (${s.b0}, ${s.b1})`;
       case 'blockEventsDone': return 'block events done';
       case 'blockEntitiesDone': return 'block entities done';
@@ -1798,7 +1809,22 @@ async function init() {
     simEls.play.classList.toggle('active', st.playing);
     simEls.status.textContent = `Game tick ${st.gameTime}${st.midTick ? ' (mid-tick)' : ''} · ${st.pendingTicks} scheduled`;
     simEls.lastStep.textContent = describeStep(st.lastStep);
+    simEls.daylight.hidden = !st.hasDaylight;
+    if (st.hasDaylight) {
+      if (document.activeElement !== simEls.dayTime) simEls.dayTime.value = st.dayTime;
+      simEls.dayCycle.checked = st.daylightCycle;
+      simEls.dayTimeLabel.textContent = describeDayTime(st.dayTime);
+    }
   }
+
+  // 0 = 6:00, 6000 = noon, like the game's clock.
+  function describeDayTime(t) {
+    const minutes = Math.floor(((t + 6000) % 24000) * 60 / 1000);
+    const hh = String(Math.floor(minutes / 60)).padStart(2, '0'), mm = String(minutes % 60).padStart(2, '0');
+    return `${t} (${hh}:${mm})`;
+  }
+  simEls.dayTime.addEventListener('input', () => simBridge?.setDayTime(Number(simEls.dayTime.value)));
+  simEls.dayCycle.addEventListener('change', () => simBridge?.setDayTime(simBridge.dayTime, simEls.dayCycle.checked));
 
   async function startSimulation() {
     if (!currentBuilder || !currentRenderer) return;
@@ -1856,6 +1882,7 @@ async function init() {
       setSlot: (i, stack) => simBridge?.setContainerSlot(x, y, z, i, stack),
       add: stack => simBridge?.addToContainer(x, y, z, stack) ?? stack.count,
       clear: () => simBridge?.clearContainer(x, y, z),
+      toggleSlot: i => simBridge?.toggleContainerSlot(x, y, z, i),
       label: `${x} ${y} ${z}`,
     }, itemCatalog, simBridge.engine.itemList());
   }
@@ -1906,7 +1933,7 @@ async function init() {
     const pick = simPick(e);
     if (!pick) return;
     const item = playerInventory?.selectedItem;
-    if (item) simBridge.placeItem(...pick.hit, faceDirection(pick.face), item, pick.dir);
+    if (item) simBridge.placeItem(...pick.hit, faceDirection(pick.face), item, pick.dir, pick.at);
   });
   canvas.addEventListener('mousedown', e => { if (simBridge && e.button === 1) e.preventDefault(); }); // no autoscroll
   canvas.addEventListener('auxclick', e => {
@@ -1931,7 +1958,7 @@ async function init() {
       return true;
     }
     if (!simBridge.isUsable(...hit)) return false;
-    simBridge.use(...hit);
+    simBridge.use(...hit, pick.dir, faceDirection(pick.face), pick.at);
     return true;
   }
 

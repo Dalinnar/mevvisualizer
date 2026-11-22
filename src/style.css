@@ -1399,8 +1399,15 @@ button:disabled {
 .sim-origin { display: flex; align-items: center; gap: 4px; color: var(--text-secondary); font-size: 12px; }
 .sim-origin span { margin-right: 2px; white-space: nowrap; }
 .sim-origin input { width: 0; flex: 1 1 0; min-width: 0; }
+.sim-daylight { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 12px; }
+.sim-daylight[hidden] { display: none; }
+.sim-daylight > label:first-child { display: flex; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; }
+.sim-daylight input[type=range] { flex: 1 1 auto; min-width: 0; }
+.sim-daytime-label { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sim-daycycle { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
 
 /* ── Container (inventory) dialog for the redstone simulation ── */
+.inv-slot.locked { background: repeating-linear-gradient(45deg, var(--bg-tertiary, #2a2a2a) 0 4px, transparent 4px 8px); opacity: .75; }
 .inv-dialog { width: min(600px, calc(100vw - 32px)); }
 .inv-slots {
   display: grid;
