@@ -1,0 +1,107 @@
+// Loading litematic data into the engine.
+//
+// Blocks come from the renderer's StructureBuilder (same 16^3 chunk layout and
+// world coordinates), so the file is parsed only once. Block entities and
+// pending scheduled ticks come from each region's NBT (TileEntities,
+// PendingBlockTicks), whose coordinates are relative to the region's minimum
+// corner.
+
+import { BlockPos } from '../core/BlockPos.js';
+import { PistonMovingBlockEntity } from '../blockentity/PistonMovingBlockEntity.js';
+import { DOWN } from '../core/Direction.js';
+
+/** deepslate NBT tag -> plain JS value (duck-typed, so the engine doesn't depend on deepslate). */
+export function nbtToPlain(tag) {
+  if (tag == null) return tag;
+  if (typeof tag !== 'object') return tag;
+  if (typeof tag.keys === 'function' && typeof tag.get === 'function' && !Array.isArray(tag)) {
+    const out = {};
+    for (const k of tag.keys()) out[k] = nbtToPlain(tag.get(k));
+    return out;
+  }
+  if (typeof tag.getItems === 'function') return tag.getItems().map(nbtToPlain);
+  if (Array.isArray(tag.items)) return tag.items.map(nbtToPlain);
+  if (typeof tag.getAsNumber === 'function') return tag.getAsNumber();
+  if (typeof tag.getAsString === 'function') return tag.getAsString();
+  if ('value' in tag) return nbtToPlain(tag.value);
+  return tag;
+}
+
+/**
+ * Copies every block of a StructureBuilder into the engine (raw, no updates).
+ * Unknown block names become air and are counted in engine.unknownBlocks.
+ * `offset` moves the structure in the simulated world: redstone dust is
+ * locational, so simulating at the real build position matters.
+ */
+export function loadFromStructureBuilder(engine, builder, offset = [0, 0, 0]) {
+  const [dx, dy, dz] = offset;
+  const R = engine.registry;
+  const level = engine.level;
+  const map = new Int32Array(builder.palette.length).fill(-1);
+  for (let p = 1; p < builder.palette.length; p++) {
+    const e = builder.palette[p];
+    const s = R.stateFromNbt(e.Name, e.Properties);
+    if (s === null) {
+      engine.unknownBlocks.set(e.Name, (engine.unknownBlocks.get(e.Name) || 0) + 1);
+      map[p] = R.AIR;
+    } else {
+      map[p] = s;
+    }
+  }
+  let count = 0;
+  for (const chunk of builder.chunks.values()) {
+    if (!chunk.count) continue;
+    const bx = chunk.cx * 16 + dx, by = chunk.cy * 16 + dy, bz = chunk.cz * 16 + dz;
+    const data = chunk.data;
+    for (let i = 0; i < 4096; i++) {
+      const p = data[i];
+      if (!p) continue;
+      level.setStateRaw(bx + (i & 15), by + (i >> 8), bz + ((i >> 4) & 15), map[p]);
+      count++;
+    }
+  }
+  return count;
+}
+
+/**
+ * Loads one region's TileEntities and PendingBlockTicks.
+ * @param {any} regionNbt deepslate NbtCompound (or plain object) of the region
+ * @param {[number,number,number]} origin world position of the region's minimum corner
+ */
+export function loadRegionExtras(engine, regionNbt, origin) {
+  const region = typeof regionNbt?.keys === 'function' ? nbtToPlain(regionNbt) : regionNbt;
+  const level = engine.level;
+  const [ox, oy, oz] = origin;
+  let blockEntities = 0, ticks = 0;
+
+  for (const te of region.TileEntities || []) {
+    const pos = new BlockPos(ox + te.x, oy + te.y, oz + te.z);
+    if (te.id === 'minecraft:piston' && level.MOVING_PISTON.is(level.getBlockState(pos))) {
+      // Saved mid-move: B36 block entities are never created on demand.
+      const be = new PistonMovingBlockEntity(pos, level.getBlockState(pos), level.AIR, DOWN, false, false);
+      be.level = level;
+      be.load(te);
+      level.addAndRegisterBlockEntity(be);
+      blockEntities++;
+      continue;
+    }
+    const be = level.getBlockEntity(pos);
+    if (be) { be.load(te); blockEntities++; }
+  }
+
+  const pending = [...(region.PendingBlockTicks || [])].sort((a, b) => Number(a.SubTick ?? 0) - Number(b.SubTick ?? 0));
+  pending.forEach((t, i) => {
+    const block = engine.registry.byName.get(t.Block);
+    if (!block) return;
+    // Saved ticks come before anything scheduled after loading (LevelChunkTicks.unpack).
+    level.blockTicks.schedule({
+      type: block,
+      pos: new BlockPos(ox + t.x, oy + t.y, oz + t.z),
+      triggerTick: level.gameTime + Number(t.Time ?? 0),
+      priority: Number(t.Priority ?? 0),
+      subTickOrder: i - pending.length,
+    });
+    ticks++;
+  });
+  return { blockEntities, ticks };
+}
