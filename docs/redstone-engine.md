@@ -149,8 +149,9 @@ placement origin) so a build is simulated at its real coordinates.
 | **M3.6** | Doors (wooden, copper incl. weathered/waxed, iron), trapdoors, fence gates: redstone open/close (either door half, same-door updates ignored), hand use per `BlockSetType.canOpenByHand`, placement (two-block doors, hinge rules, trapdoor half from the click point, fence gate `in_wall`, gates opening away from the player) | done (unit tests) |
 | **M3.7** | Copper bulb; crafter (trigger, crafting state, disabled slots, hopper fill rule, comparator; no recipes: any filled grid takes one item per slot, nothing is produced); bell; redstone ore + **random ticks** (vanilla `getBlockRandomPos` LCG, shuffled chunks, `randomTickSpeed`); tripwire hook + string (attach/power across 41 blocks; a click stands in for an entity); daylight detector (overworld day timeline: sky light keyframes + eased sun angle, `Mth.cos` table; sky light approximated as 15 under open sky); comparator readouts: cauldrons (buckets/bottles), cake, candle cake, respawn anchor, end portal frame, beehive, jukebox (disc signal 15 while playing, song length from data), decorated pot; furnaces: full port with the vanilla smelting/blasting/smoking recipes and fuel burn times from the data (blast furnace/smoker 2x speed, lava bucket leaves a bucket, lit state, cook timer); brewing stand (hopper slot rules, reagent checks, blaze powder fuel, comparator; no brewing). Every block entity is created on load | done (unit tests) |
 | **M3.8** | Leaves (`LeavesBlock`): distance to the nearest log / `#prevents_nearby_leaf_decay` block via 1 gt scheduled ticks (changes spread one block per game tick, observers see each step), persistent when player-placed, decay at distance 7 on random ticks | done (unit tests) |
+| **M3.9** | Coral plants/fans (pop off via updateShape when their support turns into B36: the coral TNT duper mechanism; live coral dies out of water), walls / fences / panes / iron bars keep their connections (collision boxes) up to date | done (unit tests + user schematic regression) |
 | **M4** | Comparison harness vs the real 26.3 server (Fabric/Carpet mod that loads a schematic, steps ticks, dumps states); a contraption test corpus | todo |
-| **M5** | Entities that matter for redstone: items, TNT, explosions, falling blocks, pistons moving entities, minecarts, pressure plates/tripwire detection (plan in section 7) | planned |
+| **M5** | Entities that matter for redstone (plan in section 7). **5a/5b done for TNT:** collision shapes, explosion resistance, friction, speed/jump factors and bounce dumped per state/block; exact `VoxelShape.collideX` on a rebuilt cell grid, `BlockCollisions` order, supporting block, ray clip; entity tick list and section storage in vanilla order; `Entity.move` (collision response, onGround, bounce, speed factor, stepOn/entityInside); `PrimedTnt`; `TntBlock` (power, placement, flint and steel, short fuse when exploded, unstable); `ServerExplosion` (rays with float math, Java HashSet order + shuffle, exposure, knockback, chain priming); dispensers fire TNT; TNT saved in schematics loads; viewer draws TNT. **5d minecarts done:** plain, chest, hopper, TNT and furnace carts with the default (old) rail movement: rail snapping, slopes, powered rail boost/kick-start/brake, 0.4 speed cap, slowdown (container carts by fill level), cart-cart pushing (Mth.atan2 yaw), activator rails (prime TNT carts, disable hopper carts), detector rails pressed by carts and read by comparators, hoppers filling/emptying carts (entity containers in `getContainerAt`), hopper carts pulling from containers, TNT carts exploding on collision/fall/fuse and sparing rails when primed, explosions breaking carts, minecart items on rails, dispensers placing carts, schematic entities, viewer drawing. **5c pistons moving entities done:** moving blocks (B36) have their collision shape (moved block or head at its offset, extended base while retracting, NOCLIP for the pushing direction, vanilla's quirk that face-adjacent cells only count large shapes), `moveCollidedEntities` (push, slime launch, fix inside a retracting base), `moveStuckEntities` (honey), `limitPistonMovement` (0.51 per axis per tick). **Next:** item entities, falling blocks | in progress |
 | **M6** | Optimization: numeric positions without per-call allocation, typed-array storage, Worker, dirty-region meshing | todo |
 
 ## 6. What we have / what we are missing
@@ -167,6 +168,7 @@ placement origin) so a build is simulated at its real coordinates.
 - [x] Doors, trapdoors, fence gates (all wood/copper/iron variants): power, hand use, vanilla placement (hinge, click-height half, in_wall)
 - [x] Copper bulb, crafter, bell, redstone ore, tripwire, daylight detector (time-of-day control in the viewer when one exists), cauldrons, cake, respawn anchor, end portal frame, beehive, jukebox, decorated pot, furnaces, brewing stand (see M3.7); random ticks
 - [x] Leaves: distance updates (leaf BUDs / observer chains) and decay
+- [x] Coral fans (coral TNT dupers), wall/fence/pane connections
 - [x] M2 pistons: PistonBaseBlock (QC, events 0/1/2), PistonStructureResolver (12 limit, slime/honey, collision reorder), PistonHeadBlock, MovingPistonBlock, PistonMovingBlockEntity (B36, finalTick, 3-tick move), per-position ticker rebinding like LevelChunk, locational deleteAfterMove (JavaHashMap); interpolated moving-block rendering
 
 ### Missing (known gaps, roughly in priority order)
@@ -315,7 +317,22 @@ Other code that changes:
 - Positions are interpolated between ticks with `partialTick` (the same path as moving piston blocks).
 - An entity count appears in the status line; clicking an item shows its stack.
 
-### 7.6 Known approximations
+### 7.6 Status after 5a/5b (TNT)
+
+Done as described above. Left out for now:
+- explosion drops (need item entities) and fire
+- entity-entity collision (no hard-collision entities yet), step-up, fluids, cobwebs/honey sliding
+- the step-by-step `checkInsideBlocks` walk: `entityInside` runs for the blocks the final box touches
+
+Collision detail: blocks with a dynamic shape (moving pistons, scaffolding, bamboo, powder snow,
+pointed dripstone, sulfur spikes, firefly bushes) have no shape cache, so `hasLargeCollisionShape()` is true
+and they are tested even in the face-adjacent ring of `BlockCollisions` (a moving block entering an
+entity's path must stop it).
+
+Minecarts (5d) leave out: riders, water/lava, portals, item entities (hopper carts don't pick up
+dropped items; broken carts drop nothing), the experimental new minecart movement.
+
+### 7.7 Known approximations
 
 - The world random (`LegacyRandomSource` seeded from the clock) cannot match a real world
   run, so random outcomes (TNT spawn angle, explosion rays, item spread) match vanilla in
