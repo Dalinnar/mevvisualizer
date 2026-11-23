@@ -4,6 +4,7 @@
 
 import { BlockEntity } from './BlockEntity.js';
 import { ItemStack } from '../item/ItemStack.js';
+import { dropContents } from '../entity/ItemEntity.js';
 
 /** Container.getMaxStackSize() */
 export const DEFAULT_MAX_STACK = 99;
@@ -21,6 +22,11 @@ export class ContainerBlockEntity extends BlockEntity {
   getItem(slot) { return this.items[slot] ?? ItemStack.EMPTY; }
   isEmpty() { return this.items.every(s => s.isEmpty()); }
   getMaxStackSize(stack) { return stack ? Math.min(DEFAULT_MAX_STACK, stack.getMaxStackSize()) : DEFAULT_MAX_STACK; }
+
+  /** BlockEntity.preRemoveSideEffects: a container spills its items when the block is removed. */
+  preRemoveSideEffects(pos) {
+    if (this.level) dropContents(this.level, pos.x, pos.y, pos.z, this);
+  }
 
   /** BaseContainerBlockEntity.setItem (notifies comparators via setChanged) */
   setItem(slot, stack) {
@@ -68,6 +74,20 @@ export class ContainerBlockEntity extends BlockEntity {
     }
   }
 
+  /**
+   * BlockEntity.applyComponentsFromItemStack: a placed container item (e.g. a
+   * shulker box) brings its minecraft:container contents [{ slot, item }].
+   */
+  applyComponentsFromItemStack(stack) {
+    const contents = stack.components?.['minecraft:container'];
+    if (!Array.isArray(contents)) return;
+    for (const { slot, item } of contents) {
+      const s = Number(slot ?? 0);
+      if (s >= 0 && s < this.items.length) this.items[s] = ItemStack.fromNbt(this.level.registry, item);
+    }
+    this.setChanged(); // BlockItem.updateBlockEntityComponents
+  }
+
   save() {
     const Items = [];
     this.items.forEach((s, i) => { if (!s.isEmpty()) Items.push({ Slot: i, ...s.toNbt() }); });
@@ -91,6 +111,8 @@ export class BarrelBlockEntity extends ContainerBlockEntity {
 
 export class ShulkerBoxBlockEntity extends ContainerBlockEntity {
   constructor(pos, blockState) { super(pos, blockState, 'ShulkerBoxBlock', 27, 'Shulker Box'); }
+  /** The items stay in the shulker box (they go with its drop). */
+  preRemoveSideEffects() {}
   // WorldlyContainer
   isWorldly() { return true; }
   getSlotsForFace() { return SHULKER_SLOTS; }
@@ -108,6 +130,23 @@ export class DispenserBlockEntity extends ContainerBlockEntity {
   isValidBlockState(state) {
     const block = this.level.blockOf(state);
     return this.typeBlockClass === 'DropperBlock' ? block.isA('DropperBlock') : block.isA('DispenserBlock') && !block.isA('DropperBlock');
+  }
+
+  /** DispenserBlockEntity.insertItem: merges into matching stacks or empty slots, returns what did not fit. */
+  insertItem(itemStack) {
+    const maxStackSize = this.getMaxStackSize(itemStack);
+    for (let i = 0; i < this.items.length; i++) {
+      const target = this.items[i];
+      if (target.isEmpty() || ItemStack.isSameItemSameComponents(itemStack, target)) {
+        const transferCount = Math.min(itemStack.getCount(), maxStackSize - target.getCount());
+        if (transferCount > 0) {
+          if (target.isEmpty()) this.setItem(i, itemStack.split(transferCount));
+          else { itemStack.shrink(transferCount); target.grow(transferCount); }
+        }
+        if (itemStack.isEmpty()) break;
+      }
+    }
+    return itemStack;
   }
 
   /** Reservoir sampling over non-empty slots with the level random. */
@@ -128,6 +167,9 @@ export class CompoundContainer {
     this.container2 = container2;
   }
   isContainer() { return true; }
+  /** Both chests' slots, first half then second (a read-only view: write with setItem). */
+  get items() { return [...this.container1.items, ...this.container2.items]; }
+  get title() { return 'Large Chest'; }
   getContainerSize() { return this.container1.getContainerSize() + this.container2.getContainerSize(); }
   isEmpty() { return this.container1.isEmpty() && this.container2.isEmpty(); }
   contains(c) { return this.container1 === c || this.container2 === c; }

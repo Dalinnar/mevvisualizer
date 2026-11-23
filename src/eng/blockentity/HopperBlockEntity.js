@@ -2,7 +2,8 @@
 // transfer, slot order, the "skip a tick" rule between hoppers, and the static
 // helpers droppers use (addItem / getContainerAt).
 //
-// Item entities (picking up dropped items, hopper minecarts) need entities (M5).
+// With no container above, hoppers (and hopper minecarts) pick up item
+// entities in the area above them, unless a full block covers the hopper.
 
 import { ContainerBlockEntity } from './Containers.js';
 import { ItemStack } from '../item/ItemStack.js';
@@ -124,8 +125,49 @@ export function suckInItems(level, hopper) {
     }
     return false;
   }
-  // No container above: would pick up item entities unless a full block covers it (no item entities yet).
+  // No container above: pick up item entities, unless a full block covers a grid-aligned hopper
+  const isBlocked = (hopper.isGridAligned?.() ?? true)
+    && level.registry.isCollisionShapeFullBlock(level.getBlockState(pos))
+    && !level.isInTag(level.getBlockState(pos), 'does_not_block_hoppers');
+  if (!isBlocked) {
+    for (const entity of getItemsAtAndAbove(level, hopper)) {
+      if (addItemEntity(hopper, entity)) return true;
+    }
+  }
   return false;
+}
+
+/** Hopper.SUCK_AABB: Block.column(16, 11, 32), from 11/16 up to the top of the block above. */
+export const SUCK_AABB = new AABB(0, 11 / 16, 0, 1, 2, 1);
+
+/** HopperBlockEntity.getItemsAtAndAbove */
+export function getItemsAtAndAbove(level, hopper) {
+  const x = hopper.getLevelX ? hopper.getLevelX() : hopper.pos.x + 0.5;
+  const y = hopper.getLevelY ? hopper.getLevelY() : hopper.pos.y + 0.5;
+  const z = hopper.getLevelZ ? hopper.getLevelZ() : hopper.pos.z + 0.5;
+  return level.getEntitiesOfClass('ItemEntity', SUCK_AABB.move(x - 0.5, y - 0.5, z - 0.5), e => !e.removed);
+}
+
+/** HopperBlockEntity.addItem(container, itemEntity): takes as much of the item entity as fits. */
+export function addItemEntity(container, entity) {
+  let changed = false;
+  const result = addItem(null, container, entity.getItem().copy(), null);
+  if (result.isEmpty()) {
+    changed = true;
+    entity.setItem(ItemStack.EMPTY);
+    entity.discard();
+  } else {
+    entity.setItem(result);
+  }
+  return changed;
+}
+
+/** HopperBlockEntity.entityInside: an item entity touching the suck area goes in right away. */
+export function hopperEntityInside(level, pos, state, entity, hopper) {
+  if (entity.isA('ItemEntity') && !entity.getItem().isEmpty()
+    && entity.box.move(-pos.x, -pos.y, -pos.z).intersects(SUCK_AABB)) {
+    tryMoveItems(level, pos, state, hopper, () => addItemEntity(hopper, entity));
+  }
 }
 
 function tryTakeInItemFromSlot(hopper, container, slot, direction) {

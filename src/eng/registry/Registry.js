@@ -118,7 +118,7 @@ export class Registry {
     this.items = new Map();
     for (const [name, maxStackSize, blockId, extras = {}] of data.items || []) {
       // extras (see scripts/eng/gen-blocks.mjs): compost [weight, total], song
-      // [comparatorOutput, lengthInTicks], fuel, brewingFuel (uses), reagent, potionInput, itemTags
+      // [comparatorOutput, lengthInTicks], fuel, brewingFuel (uses), reagent, potionInput, itemTags, maxDamage, damageResistant
       this.items.set(name, {
         name, maxStackSize, block: blockId >= 0 ? this.blocks[blockId] : null,
         compost: extras.compost ?? null,
@@ -130,6 +130,10 @@ export class Registry {
         reagent: !!extras.reagent,
         potionInput: !!extras.potionInput,
         tags: new Set(extras.itemTags ?? []),
+        /** durability (max_damage component), 0 = not damageable */
+        maxDamage: extras.maxDamage ?? 0,
+        /** damage_resistant: the damage type tag it ignores ('is_explosion', 'is_fire') or null */
+        damageResistant: extras.damageResistant ?? null,
       });
     }
 
@@ -238,6 +242,8 @@ export class Registry {
   isSolidRender(state) { return (this.flags[state] & F_SOLID_RENDER) !== 0; }
   isRandomlyTicking(state) { return (this.flags[state] & F_RANDOM_TICKING) !== 0; }
   hasFluid(state) { return (this.flags[state] & F_HAS_FLUID) !== 0; }
+  /** FluidState.isSource of the state's fluid (water/lava source, waterlogged blocks) */
+  isFluidSource(state) { return (this.flags[state] & F_FLUID_SOURCE) !== 0; }
   /** Static signal-source flag from the dump. Use Block.isSignalSource for the live value. */
   staticSignalSource(state) { return (this.flags[state] & F_SIGNAL_SOURCE) !== 0; }
   /** @param {'FULL'|'CENTER'|'RIGID'} support */

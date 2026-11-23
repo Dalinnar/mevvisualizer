@@ -21,6 +21,18 @@ import { ScaffoldingBlock, STABILITY_MAX_DISTANCE } from './blocks/ScaffoldingBl
 import { UP } from './core/Direction.js';
 import { MINECART_TYPES } from './entity/Minecarts.js';
 import { AABB } from './phys/AABB.js';
+import { dropItemStack } from './entity/ItemEntity.js';
+
+/**
+ * A container slot as the viewer sees it: { id, count, max }, plus the item's
+ * components (kept when the stack is moved) and durability when it is worn.
+ */
+function slotView(s) {
+  const v = { id: s.item.name, count: s.getCount(), max: s.getMaxStackSize() };
+  if (s.components) v.components = structuredClone(s.components);
+  if (s.isDamageableItem() && s.getDamageValue() > 0) { v.damage = s.getDamageValue(); v.maxDamage = s.getMaxDamage(); }
+  return v;
+}
 
 export class Engine {
   /** @param {any} data parsed src/eng/data/blocks.json */
@@ -98,7 +110,7 @@ export class Engine {
    * repeaters...); only if it does nothing is the item used (placed).
    * @returns {{x:number,y:number,z:number,used?:boolean}|null} where it was placed
    */
-  placeItem(x, y, z, face, itemId, look, click = null, { sneaking = false } = {}) {
+  placeItem(x, y, z, face, itemId, look, click = null, { sneaking = false, components = null } = {}) {
     const item = this.registry.items.get(itemId.includes(':') ? itemId : 'minecraft:' + itemId);
     if (!item) return null;
     const R = this.registry, level = this.level;
@@ -134,11 +146,15 @@ export class Engine {
     const target = level.getBlockState(pos);
     if (!R.canBeReplaced(target) || !level.isInValidBounds(pos)) return null;
     const rel = click ? [click[0] - pos.x, click[1] - pos.y, click[2] - pos.z] : [0.5, 0.5, 0.5];
-    const ctx = { face, look, click: rel, replacing };
+    const ctx = { face, look, click: rel, replacing, sneaking };
     for (const candidate of placementCandidates(R, block, ctx)) {
       const b = level.blockOf(candidate);
       if (!b.canSurvive(candidate, level, pos)) continue;
-      if (this.place(pos.x, pos.y, pos.z, candidate, { ctx })) return { x: pos.x, y: pos.y, z: pos.z };
+      if (this.place(pos.x, pos.y, pos.z, candidate, { ctx })) {
+        // BlockItem.updateBlockEntityComponents: e.g. a shulker box item brings its contents
+        if (components) this.level.getBlockEntity(pos)?.applyComponentsFromItemStack?.(new ItemStack(item, 1, structuredClone(components)));
+        return { x: pos.x, y: pos.y, z: pos.z };
+      }
       return null;
     }
     return null;
@@ -205,13 +221,39 @@ export class Engine {
   }
 
   /** Break a block (Level.destroyBlock). A minecart in the cell is broken first (it would drop as an item). */
-  destroy(x, y, z) {
+  destroy(x, y, z, onPickUp = null) {
     const cart = this.minecartAt(x, y, z);
     if (cart) { cart.discard(); return true; }
     const pos = new BlockPos(x, y, z);
     const state = this.level.getBlockState(pos);
-    this.level.blockOf(state).playerWillDestroy?.(this.level, pos, state);
-    return this.level.destroyBlock(pos, true);
+    const block = this.level.blockOf(state);
+    // Simulator: a shulker box with items goes to the player as an item that keeps
+    // its contents (onPickUp(slot) returns how many did not fit; those drop).
+    let pickup = null;
+    if (onPickUp && block.isA('ShulkerBoxBlock')) pickup = this.shulkerBoxItem(pos);
+    block.playerWillDestroy?.(this.level, pos, state);
+    const destroyed = this.level.destroyBlock(pos, true);
+    if (destroyed && pickup) {
+      const left = onPickUp(slotView(pickup));
+      if (left > 0) dropItemStack(this.level, x, y, z, pickup);
+    }
+    return destroyed;
+  }
+
+  /**
+   * The item a shulker box block becomes, with its contents in the
+   * minecraft:container component ([{ slot, item }]), or null when it is
+   * empty. The block entity is emptied.
+   */
+  shulkerBoxItem(pos) {
+    const be = this.level.getBlockEntity(pos);
+    if (!be?.items || be.isEmpty()) return null;
+    const item = this.itemForBlock(pos.x, pos.y, pos.z);
+    if (!item) return null;
+    const container = [];
+    be.items.forEach((s, slot) => { if (!s.isEmpty()) container.push({ slot, item: s.toNbt() }); });
+    be.items = be.items.map(() => ItemStack.EMPTY);
+    return new ItemStack(this.registry.items.get(item), 1, { 'minecraft:container': container });
   }
 
   /**
@@ -247,8 +289,14 @@ export class Engine {
 
   /** The container block entity at a position (single chest half for chests), else a container minecart there, or null. */
   containerAt(x, y, z) {
-    const be = this.level.getBlockEntity(new BlockPos(x, y, z));
-    if (be?.isContainer?.()) return be;
+    const pos = new BlockPos(x, y, z);
+    const be = this.level.getBlockEntity(pos);
+    if (be?.isContainer?.()) {
+      // a double chest opens as one 54-slot container (ChestBlock.getContainer)
+      const state = this.level.getBlockState(pos), block = this.level.blockOf(state);
+      if (block.isA('ChestBlock')) return block.getContainer(state, this.level, pos, true) ?? be;
+      return be;
+    }
     const cart = this.minecartAt(x, y, z);
     return cart?.isContainer?.() ? cart : null;
   }
@@ -260,7 +308,7 @@ export class Engine {
     const out = {
       title: c.title,
       size: c.getContainerSize(),
-      slots: c.items.map(s => (s.isEmpty() ? null : { id: s.item.name, count: s.getCount(), max: s.getMaxStackSize() })),
+      slots: c.items.map(s => (s.isEmpty() ? null : slotView(s))),
     };
     if (c.isSlotDisabled) out.disabled = c.items.map((_, i) => c.isSlotDisabled(i));
     return out;
@@ -308,7 +356,7 @@ export class Engine {
     const c = this.containerAt(x, y, z);
     if (!c) return false;
     if (c.setTheItem) c.setTheItem(ItemStack.EMPTY); // single-item containers (jukebox: stops the song)
-    else for (let i = 0; i < c.getContainerSize(); i++) c.items[i] = ItemStack.EMPTY;
+    else for (const part of c.container1 ? [c.container1, c.container2] : [c]) part.items.fill(ItemStack.EMPTY);
     c.setChanged();
     return true;
   }
@@ -318,7 +366,7 @@ export class Engine {
     const id = stack.id.includes(':') ? stack.id : 'minecraft:' + stack.id;
     const item = this.registry.items.get(id);
     if (!item) throw new Error(`unknown item ${stack.id}`);
-    return new ItemStack(item, stack.count);
+    return new ItemStack(item, stack.count, stack.components ? structuredClone(stack.components) : null);
   }
 
   // ---- ticking --------------------------------------------------------------------

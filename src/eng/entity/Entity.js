@@ -51,6 +51,8 @@ export class Entity {
     this.mainSupportingBlockPos = null;
     this.onGroundNoBlocks = false;
     this.fallDistance = 0;
+    /** Entity.stuckSpeedMultiplier: null = Vec3.ZERO */
+    this.stuckSpeedMultiplier = null;
     this.tickCount = 0;
     this.removed = false;
     this.noPhysics = false;
@@ -68,6 +70,22 @@ export class Entity {
   isA(name) { return this.constructor.classes.includes(name); }
 
   isPushable() { return false; }
+
+  /** Entity.checkBelowWorld (from baseTick): more than 64 blocks under the bottom of the world it is removed. */
+  checkBelowWorld() {
+    if (this.position[1] < this.level.minY - 64) this.onBelowWorld();
+  }
+
+  onBelowWorld() { this.discard(); }
+
+  /** Entity.makeStuckInBlock: the next move is multiplied by speedMultiplier ([x, y, z]); resets the fall distance. */
+  makeStuckInBlock(state, speedMultiplier) {
+    this.fallDistance = 0;
+    this.stuckSpeedMultiplier = speedMultiplier;
+  }
+
+  /** Entity.blocksBuilding: blocks cannot be placed into it (TNT, falling blocks, minecarts, mobs). */
+  blocksBuilding() { return false; }
 
   /** Entity.getEyePosition */
   eyePosition() { return [this.position[0], this.position[1] + this.eyeHeight, this.position[2]]; }
@@ -195,6 +213,13 @@ export class Entity {
     if (moverType === 'piston') {
       delta = this.limitPistonMovement(delta);
       if (delta[0] === 0 && delta[1] === 0 && delta[2] === 0) return;
+    }
+    // stuck in a cobweb / powder snow (makeStuckInBlock last tick): the move is scaled and the motion cleared
+    const stuck = this.stuckSpeedMultiplier;
+    if (stuck && stuck[0] * stuck[0] + stuck[1] * stuck[1] + stuck[2] * stuck[2] > 1e-7) {
+      if (moverType !== 'piston') delta = [delta[0] * stuck[0], delta[1] * stuck[1], delta[2] * stuck[2]];
+      this.stuckSpeedMultiplier = null;
+      this.setDeltaMovement(0, 0, 0);
     }
     const movement = this.collide(delta);
     const movementLength = movement[0] * movement[0] + movement[1] * movement[1] + movement[2] * movement[2];

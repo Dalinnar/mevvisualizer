@@ -33,6 +33,7 @@ export class PrimedTnt extends Entity {
   }
 
   getDefaultGravity() { return 0.04; }
+  blocksBuilding() { return true; }
 
   /** PrimedTnt.getRandomShortFuse (TNT hit by an explosion). */
   static getRandomShortFuse(fuse, random) {

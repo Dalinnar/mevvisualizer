@@ -10,15 +10,18 @@
 // detector rails see the cart through entityInside. Off rails they fall and
 // slide (x0.5 on the ground, x0.95 in the air). Carts push each other.
 //
-// Not simulated: riders (players/mobs), water, lava, portals, item entities
-// (hopper carts only pull from containers; destroyed carts drop nothing).
+// Hopper carts pull from containers and pick up item entities; a destroyed
+// cart drops itself as an item, container carts also spill their contents.
+//
+// Not simulated: riders (players/mobs), water, lava, portals.
 
 import { Entity } from './Entity.js';
 import { BlockPos } from '../core/BlockPos.js';
 import { isRail } from '../blocks/RailBlocks.js';
 import { ItemStack } from '../item/ItemStack.js';
 import { getRedstoneSignalFromContainer } from '../blockentity/Containers.js';
-import { suckInItems } from '../blockentity/HopperBlockEntity.js';
+import { suckInItems, addItemEntity } from '../blockentity/HopperBlockEntity.js';
+import { spawnAtLocation, dropContents } from './ItemEntity.js';
 import { explode } from '../level/Explosion.js';
 import * as Mth from '../core/Mth.js';
 
@@ -44,6 +47,7 @@ const railShape = (level, state) => level.blockOf(state).get(state, 'shape');
 
 export class AbstractMinecart extends Entity {
   static classes = ['AbstractMinecart', 'VehicleEntity', 'Entity'];
+  blocksBuilding() { return true; }
 
   constructor(level, type, x, y, z) {
     super(level, type, 0.98, 0.7);
@@ -81,6 +85,8 @@ export class AbstractMinecart extends Entity {
   tick() {
     if (this.hurtTime > 0) this.hurtTime--;
     if (this.damage > 0) this.damage = f(this.damage - 1);
+    this.checkBelowWorld();
+    if (this.removed) return;
     this.behaviorTick();
     this.firstTick = false;
   }
@@ -338,8 +344,12 @@ export class AbstractMinecart extends Entity {
     if (this.damage > 40) this.destroy(true);
   }
 
-  /** VehicleEntity.destroy: removed (the item would drop: no item entities yet). */
-  destroy() { this.discard(); }
+  /** VehicleEntity.destroy: removed, and drops the cart as an item. */
+  destroy() {
+    this.discard();
+    const item = this.level.registry.items.get(this.type);
+    if (item) spawnAtLocation(this, new ItemStack(item, 1));
+  }
 
   load(nbt) {
     if (Array.isArray(nbt.Motion)) this.setDeltaMovement(...nbt.Motion.map(Number));
@@ -362,6 +372,12 @@ export class AbstractMinecartContainer extends AbstractMinecart {
     super(level, type, x, y, z);
     this.items = Array.from({ length: size }, () => ItemStack.EMPTY);
     this.title = title;
+  }
+
+  /** AbstractMinecartContainer.destroy: the cart item, then chestVehicleDestroyed spills the contents. */
+  destroy() {
+    super.destroy();
+    dropContents(this.level, this.position[0], this.position[1], this.position[2], this);
   }
 
   isContainer() { return true; }
@@ -430,9 +446,18 @@ export class MinecartHopper extends AbstractMinecartContainer {
   }
 
   tryConsumeItems() {
-    if (!this.removed && this.enabled && !this.consumedItemThisFrame && suckInItems(this.level, this)) {
+    if (!this.removed && this.enabled && !this.consumedItemThisFrame && this.suckInItems()) {
       this.consumedItemThisFrame = true;
     }
+  }
+
+  /** MinecartHopper.suckInItems: like a hopper, then any item entity touching the cart (inflated 0.25 sideways). */
+  suckInItems() {
+    if (suckInItems(this.level, this)) return true;
+    for (const entity of this.level.getEntitiesOfClass('ItemEntity', this.box.inflate(0.25, 0, 0.25), e => !e.removed)) {
+      if (addItemEntity(this, entity)) return true;
+    }
+    return false;
   }
 
   load(nbt) {

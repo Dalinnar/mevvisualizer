@@ -111,9 +111,10 @@ test('double chest: 54 slots, hopper fills the first half first', () => {
   e.place(0, 2, 0, 'hopper[facing=down]');
   e.addToContainer(0, 2, 0, { id: 'stone', count: 1 });
   e.ticks(1);
-  // the "right" half is the first container of the pair
-  assert.equal(count(e, 1, 1, 0), 1, 'item went into the first half (type=right)');
-  assert.equal(count(e, 0, 1, 0), 0);
+  // the "right" half is the first container of the pair (each half's own block entity)
+  const own = x => e.level.blockEntityAt(x, 1, 0).items.reduce((n, st) => n + st.getCount(), 0);
+  assert.equal(own(1), 1, 'item went into the first half (type=right)');
+  assert.equal(own(0), 0);
 });
 
 test('shulker boxes reject shulker boxes from hoppers', () => {
@@ -185,4 +186,37 @@ test('a hopper failing to pull from a barrel still makes a compare comparator up
   e.ticks(6);
   assert.equal(e.registry.getValue(e.getState(2, 2, 0), 'extended'), true);
   assert.equal(e.getContainer(0, 2, 0).slots[0]?.id, 'minecraft:blaze_rod'); // the item never really left
+});
+
+test('placing a chest next to another makes a double chest that works as one 54-slot container', async () => {
+  const { UP } = await import('../../src/eng/core/Direction.js');
+  const e = makeEngine();
+  const look = [0, -0.5, -1]; // looking north: chests face south
+  e.placeItem(0, 0, 0, UP, 'chest', look);
+  e.placeItem(1, 0, 0, UP, 'chest', look);
+  assert.equal(e.getStateString(0, 1, 0), 'minecraft:chest[facing=south,type=right,waterlogged=false]');
+  assert.equal(e.getStateString(1, 1, 0), 'minecraft:chest[facing=south,type=left,waterlogged=false]');
+  const view = e.getContainer(1, 1, 0);
+  assert.equal(view.size, 54);
+  assert.equal(view.title, 'Large Chest');
+  // filling it from either half fills the whole thing: 27 stacks go in the first half, then the second
+  assert.equal(e.addToContainer(0, 1, 0, { id: 'stone', count: 64 * 30 }), 0);
+  assert.equal(e.getContainer(0, 1, 0).slots.filter(Boolean).length, 30);
+  // a comparator reads the double chest (30 of 54 stacks)
+  e.place(0, 1, 2, 'comparator[facing=north]');
+  e.place(0, 1, 1, 'stone');
+  e.ticks(4);
+  assert.equal(get(e, 0, 1, 2, 'powered'), true);
+  e.clearContainer(1, 1, 0);
+  assert.equal(e.getContainer(0, 1, 0).slots.filter(Boolean).length, 0);
+});
+
+test('sneaking places a single chest next to another, which stays single', async () => {
+  const { UP } = await import('../../src/eng/core/Direction.js');
+  const e = makeEngine();
+  const look = [0, -0.5, -1];
+  e.placeItem(0, 0, 0, UP, 'chest', look);
+  e.placeItem(1, 0, 0, UP, 'chest', look, null, { sneaking: true });
+  assert.equal(get(e, 1, 1, 0, 'type'), 'single');
+  assert.equal(e.getContainer(1, 1, 0).size, 27);
 });

@@ -106,6 +106,7 @@ if (tagsDir) {
 //   compost: [weight, total]  a layer is added when random.nextInt(total) < weight
 //            (weighted_list in context_int_provider/compostable/*), always on an empty composter
 //   song: [comparatorOutput, lengthInTicks]  jukebox_playable (jukebox_song/*.json)
+//   maxDamage: durability (max_damage); damageResistant: damage type tag it resists (is_explosion, is_fire)
 //   fuel: [burnTime, burnTimeFast, speed, speedFast]  minecraft:cooking_fuel, evaluated
 //            for a normal furnace and for a fast_cooking block (blast furnace, smoker)
 //   remainder: id  crafting remainder (lava bucket -> bucket; from Items.java craftRemainder)
@@ -206,6 +207,8 @@ if (dump.items) {
         ];
       }
       if (c['minecraft:brewing_fuel']) extras.brewingFuel = intProvider(c['minecraft:brewing_fuel'].uses);
+      if (c['minecraft:max_damage'] && !c['minecraft:unbreakable']) extras.maxDamage = c['minecraft:max_damage'];
+      if (c['minecraft:damage_resistant']) extras.damageResistant = String(c['minecraft:damage_resistant'].types).replace('#minecraft:', '');
     }
     if (CRAFT_REMAINDERS[name]) extras.remainder = CRAFT_REMAINDERS[name];
     if (reagents.has(name)) extras.reagent = 1;

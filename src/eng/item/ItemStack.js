@@ -35,6 +35,50 @@ export class ItemStack {
 
   isStackable() { return this.getMaxStackSize() > 1; }
 
+  /** Sets (or with null/undefined removes) a component, keeping the equality key up to date. */
+  setComponent(key, value) {
+    if (this === EMPTY) return;
+    const c = { ...(this.components ?? {}) };
+    if (value == null) delete c[key];
+    else c[key] = value;
+    this.components = Object.keys(c).length ? c : null;
+    this._componentsKey = this.components ? stableKey(this.components) : '';
+  }
+
+  // ---- durability (max_damage / damage / unbreakable components) ----
+  getMaxDamage() {
+    const override = this.components?.['minecraft:max_damage'];
+    return override !== undefined ? Number(override) : (this.item?.maxDamage ?? 0);
+  }
+
+  isDamageableItem() { return this.getMaxDamage() > 0 && !this.components?.['minecraft:unbreakable']; }
+
+  getDamageValue() {
+    return Math.min(Math.max(Number(this.components?.['minecraft:damage'] ?? 0), 0), this.getMaxDamage());
+  }
+
+  /** ItemStack.setDamageValue: clamped to [0, max]; 0 is the default, so the component is dropped. */
+  setDamageValue(value) {
+    const v = Math.min(Math.max(value, 0), this.getMaxDamage());
+    this.setComponent('minecraft:damage', v === 0 ? null : v);
+  }
+
+  isBroken() { return this.isDamageableItem() && this.getDamageValue() >= this.getMaxDamage(); }
+
+  /**
+   * ItemStack.hurtAndBreak without a player: no enchantments are simulated
+   * (Unbreaking would roll the level random), so the damage is `amount`.
+   * A broken item is used up (the stack shrinks by one).
+   */
+  hurtAndBreak(amount) {
+    if (!this.isDamageableItem() || amount === 0) return;
+    this.setDamageValue(this.getDamageValue() + amount);
+    if (this.isBroken()) this.shrink(1);
+  }
+
+  /** ItemStack.canBeHurtBy: the damage_resistant component lists the damage type tag it resists. */
+  canBeHurtBy(damageTypeTag) { return this.item?.damageResistant !== damageTypeTag; }
+
   /** Takes `amount` items off into a new stack (ItemStack.split). */
   split(amount) {
     const n = Math.min(amount, this.getCount());

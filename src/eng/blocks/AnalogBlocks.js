@@ -10,6 +10,7 @@
 import { Block, UPDATE_CLIENTS, UPDATE_ALL } from './Block.js';
 import { ContainerBlockEntity, getRedstoneSignalFromContainer } from '../blockentity/Containers.js';
 import { ItemStack } from '../item/ItemStack.js';
+import { ItemEntity } from '../entity/ItemEntity.js';
 
 const itemName = stack => stack?.item?.name ?? null;
 
@@ -172,6 +173,19 @@ export class JukeboxBlockEntity extends ContainerBlockEntity {
 
   getTheItem() { return this.items[0]; }
   isPlaying() { return this.song !== null; }
+
+  /** JukeboxBlockEntity.preRemoveSideEffects -> popOutTheItem: the disc pops out above the block. */
+  preRemoveSideEffects(pos) {
+    const level = this.level, stack = this.getTheItem();
+    if (!level || stack.isEmpty()) return;
+    this.items[0] = ItemStack.EMPTY;
+    const random = level.random;
+    const x = pos.x + 0.5 + Math.fround(Math.fround(random.nextFloat() - 0.5) * Math.fround(0.7));
+    const z = pos.z + 0.5 + Math.fround(Math.fround(random.nextFloat() - 0.5) * Math.fround(0.7));
+    const entity = new ItemEntity(level, x, pos.y + 1.01, z, stack.copy());
+    entity.setDefaultPickUpDelay();
+    level.addFreshEntity(entity);
+  }
   getMaxStackSize() { return 1; }
 
   getComparatorOutput() { return this.getTheItem().item?.song?.comparatorOutput ?? 0; }

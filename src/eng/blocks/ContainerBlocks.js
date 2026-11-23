@@ -1,21 +1,28 @@
 // Ports of HopperBlock, ChestBlock (+ TrappedChestBlock, CopperChestBlock),
 // BarrelBlock, ShulkerBoxBlock, DispenserBlock and DropperBlock (26.3).
 //
-// Dispenser item behaviours (placing blocks, buckets, bone meal, shooting
-// projectiles, ...) are not ported: every item uses the default behaviour,
-// which drops it as an item entity. Item entities arrive with M5, so dropped
-// items disappear for now (reported through level.onDrop).
+// Dispenser item behaviours ported: TNT, minecarts, flint and steel (primes
+// TNT, lights campfires / candles / candle cakes; it does not place fire:
+// fire is not simulated), buckets (pick up and place water / lava sources and
+// powder snow, waterlog blocks; fluids do not flow) and shulker boxes (placed
+// with their contents). Every other item uses the default behaviour
+// (DefaultDispenseItemBehavior): it is shot out as an item entity. Droppers
+// put the item into the container in front, or shoot it.
 
-import { Block, UPDATE_CLIENTS } from './Block.js';
+import { Block, UPDATE_CLIENTS, UPDATE_ALL, UPDATE_IMMEDIATE } from './Block.js';
+import { ItemStack } from '../item/ItemStack.js';
+import { AABB } from '../phys/AABB.js';
+import { TntBlock } from './TntBlock.js';
 import { DOWN, UP } from '../core/Direction.js';
 import { TickPriority } from '../level/LevelTicks.js';
 import {
   ChestBlockEntity, BarrelBlockEntity, ShulkerBoxBlockEntity, DispenserBlockEntity, CompoundContainer,
   getRedstoneSignalFromContainer,
 } from '../blockentity/Containers.js';
-import { HopperBlockEntity, addItem, getContainerAt } from '../blockentity/HopperBlockEntity.js';
+import { HopperBlockEntity, addItem, getContainerAt, hopperEntityInside } from '../blockentity/HopperBlockEntity.js';
 import { PrimedTnt } from '../entity/PrimedTnt.js';
 import { MINECART_TYPES } from '../entity/Minecarts.js';
+import { spawnItem } from '../entity/ItemEntity.js';
 
 /** Containers.updateNeighboursAfterDestroy */
 function updateNeighboursAfterDestroy(state, level, pos) {
@@ -43,6 +50,12 @@ export class HopperBlock extends Block {
   checkPoweredState(level, pos, state) {
     const shouldBeOn = !level.hasNeighborSignal(pos);
     if (shouldBeOn !== this.get(state, 'enabled')) level.setBlock(pos, this.with(state, 'enabled', shouldBeOn), UPDATE_CLIENTS);
+  }
+
+  /** HopperBlock.entityInside: item entities inside the hopper are picked up. */
+  entityInside(state, level, pos, entity) {
+    const be = level.getBlockEntity(pos);
+    if (be instanceof HopperBlockEntity) hopperEntityInside(level, pos, state, entity, be);
   }
 
   affectNeighborsAfterRemoval(state, level, pos) { updateNeighboursAfterDestroy(state, level, pos); }
@@ -75,6 +88,38 @@ export class ChestBlock extends Block {
       return this.with(state, 'type', 'single');
     }
     return state;
+  }
+
+  /**
+   * ChestBlock.getStateForPlacement (facing already set to face the player):
+   * sneaking against the side of a single chest joins it in its direction;
+   * otherwise a single chest with the same facing to the left or right joins.
+   */
+  getStateForPlacement(state, level, pos, ctx) {
+    let type = 'single';
+    let facing = this.get(state, 'facing');
+    const clickedFace = ctx?.face;
+    const sneaking = !!ctx?.sneaking;
+    if (clickedFace && clickedFace.isHorizontal() && sneaking) {
+      const neighbourFacing = this.candidatePartnerFacing(level, pos, clickedFace.opposite);
+      if (neighbourFacing && neighbourFacing.axis !== clickedFace.axis) {
+        facing = neighbourFacing;
+        type = neighbourFacing.counterClockWise === clickedFace.opposite ? 'right' : 'left';
+      }
+    }
+    if (type === 'single' && !sneaking) {
+      if (facing === this.candidatePartnerFacing(level, pos, facing.clockWise)) type = 'left';
+      else if (facing === this.candidatePartnerFacing(level, pos, facing.counterClockWise)) type = 'right';
+    }
+    let s = this.with(this.with(state, 'facing', facing), 'type', type);
+    if (this.propByName.has('waterlogged')) s = this.with(s, 'waterlogged', false);
+    return s;
+  }
+
+  /** ChestBlock.candidatePartnerFacing: the facing of a single chest it can join at that side, or null. */
+  candidatePartnerFacing(level, pos, direction) {
+    const state = level.getBlockState(pos.relative(direction));
+    return this.chestCanConnectTo(state) && this.registry.getValue(state, 'type') === 'single' ? this.registry.getValue(state, 'facing') : null;
   }
 
   /** Chest block entity of this block type at pos (BlockEntityType.getBlockEntity). */
@@ -157,8 +202,7 @@ export class DispenserBlock extends Block {
     const slot = be.getRandomSlot(level.random);
     if (slot < 0) { level.onLevelEvent?.('dispense_fail', pos); return; }
     const itemStack = be.getItem(slot);
-    const behavior = DISPENSE_BEHAVIORS[itemStack.item?.name] ?? defaultDispense;
-    be.setItem(slot, behavior(level, state, pos, itemStack));
+    be.setItem(slot, getDispenseMethod(itemStack)(level, state, pos, itemStack));
   }
 
   affectNeighborsAfterRemoval(state, level, pos) { updateNeighboursAfterDestroy(state, level, pos); }
@@ -184,7 +228,192 @@ const DISPENSE_BEHAVIORS = {
     level.onLevelEvent?.('dispense', pos);
     return itemStack;
   },
+  'minecraft:flint_and_steel': dispenseFlintAndSteel,
+  'minecraft:bucket': dispenseEmptyBucket,
+  'minecraft:water_bucket': dispenseFilledBucket,
+  'minecraft:lava_bucket': dispenseFilledBucket,
+  'minecraft:powder_snow_bucket': dispenseFilledBucket,
+  // mob buckets empty their water (the mob itself is not simulated)
+  'minecraft:salmon_bucket': dispenseFilledBucket,
+  'minecraft:cod_bucket': dispenseFilledBucket,
+  'minecraft:pufferfish_bucket': dispenseFilledBucket,
+  'minecraft:tropical_fish_bucket': dispenseFilledBucket,
+  'minecraft:axolotl_bucket': dispenseFilledBucket,
+  'minecraft:sulfur_cube_bucket': dispenseFilledBucket,
+  'minecraft:tadpole_bucket': dispenseFilledBucket,
 };
+
+/** DispenserBlock.getDispenseMethod: shulker boxes (every colour) share one behaviour. */
+function getDispenseMethod(itemStack) {
+  const item = itemStack.item;
+  if (!item) return defaultDispense;
+  return DISPENSE_BEHAVIORS[item.name] ?? (item.block?.isA('ShulkerBoxBlock') ? dispenseShulkerBox : defaultDispense);
+}
+
+const facingOf = (level, state) => level.registry.getValue(state, 'facing');
+
+/**
+ * DefaultDispenseItemBehavior.consumeWithRemainder: one item is used; the
+ * remainder (an empty or filled bucket) takes its place, or goes into the
+ * dispenser, or is shot out when the dispenser is full.
+ */
+function consumeWithRemainder(level, state, pos, dispensed, remainder) {
+  dispensed.shrink(1);
+  if (dispensed.isEmpty()) return remainder;
+  const rest = level.getBlockEntity(pos).insertItem(remainder);
+  if (!rest.isEmpty()) {
+    spawnItem(level, rest, 6, facingOf(level, state), getDispensePosition(level, state, pos));
+    level.onLevelEvent?.('dispense', pos);
+  }
+  return dispensed;
+}
+
+/**
+ * FlintAndSteelDispenseItemBehavior: lights an unlit campfire, candle or
+ * candle cake, or primes TNT, in front. It always uses one durability unless
+ * TNT could not be primed. (Placing fire in front of it is not simulated.)
+ */
+function dispenseFlintAndSteel(level, state, pos, dispensed) {
+  let success = true;
+  const targetPos = pos.relative(facingOf(level, state));
+  const target = level.getBlockState(targetPos);
+  const block = level.blockOf(target);
+  const has = p => block.propByName.has(p);
+  const unlit = () => has('lit') && !block.get(target, 'lit');
+  const dry = () => !has('waterlogged') || !block.get(target, 'waterlogged');
+  const canLight = (level.isInTag(target, 'campfires') && has('waterlogged') && unlit() && dry())
+    || (level.isInTag(target, 'candles') && has('waterlogged') && unlit() && dry())
+    || (level.isInTag(target, 'candle_cakes') && unlit());
+  if (canLight) {
+    level.setBlockAndUpdate(targetPos, block.with(target, 'lit', true));
+  } else if (block.isA('TntBlock')) {
+    if (TntBlock.prime(level, targetPos)) level.removeBlock(targetPos, false);
+    else success = false;
+  }
+  if (success) dispensed.hurtAndBreak(1);
+  level.onLevelEvent?.(success ? 'dispense' : 'dispense_fail', pos);
+  return dispensed;
+}
+
+/** Bucket item -> fluid it holds, and the block a solid bucket places. */
+const BUCKET_FLUID = { 'minecraft:lava_bucket': 'lava' };
+const SOLID_BUCKET_BLOCK = { 'minecraft:powder_snow_bucket': 'powder_snow' };
+
+/** BlockBehaviour.canBeReplaced(state, fluid): replaceable or not solid (end portals / gateways never). */
+function canBeReplacedByFluid(level, state) {
+  const R = level.registry, name = level.blockOf(state).name;
+  if (name === 'minecraft:end_portal' || name === 'minecraft:end_gateway') return false;
+  return R.canBeReplaced(state) || !R.isSolid(state);
+}
+
+/**
+ * BucketItem.emptyContents (no player) / SolidBucketItem.emptyContents:
+ * water waterlogs a waterloggable block; otherwise a replaceable or non-solid
+ * block is broken (with drops) and the fluid source placed. Fluids do not
+ * flow (not simulated).
+ */
+function emptyBucketContents(level, itemName, pos) {
+  const R = level.registry;
+  const solidBlock = SOLID_BUCKET_BLOCK[itemName];
+  if (solidBlock) {
+    if (!level.isInValidBounds(pos) || !R.isAir(level.getBlockState(pos))) return false;
+    level.setBlockAndUpdate(pos, R.block(solidBlock).defaultBlockState());
+    return true;
+  }
+  const fluid = BUCKET_FLUID[itemName] ?? 'water';
+  const blockState = level.getBlockState(pos);
+  const block = level.blockOf(blockState);
+  const mayReplace = canBeReplacedByFluid(level, blockState);
+  const waterloggable = block.propByName.has('waterlogged'); // SimpleWaterloggedBlock (LiquidBlockContainer)
+  const placeLiquid = mayReplace || (waterloggable && fluid === 'water');
+  if (!(R.isAir(blockState) || placeLiquid)) return false;
+  if (waterloggable && fluid === 'water') {
+    // SimpleWaterloggedBlock.placeLiquid
+    if (!block.get(blockState, 'waterlogged')) level.setBlockAndUpdate(pos, block.with(blockState, 'waterlogged', true));
+    return true;
+  }
+  if (mayReplace && !R.isLiquid(blockState)) level.destroyBlock(pos, true);
+  const source = R.block(fluid).defaultBlockState(); // level=0: the source block
+  return level.setBlock(pos, source, UPDATE_ALL | UPDATE_IMMEDIATE) || R.isFluidSource(blockState);
+}
+
+/** The filled-bucket behaviour: empty it in front and keep the empty bucket, else drop it like any item. */
+function dispenseFilledBucket(level, state, pos, dispensed) {
+  const target = pos.relative(facingOf(level, state));
+  if (emptyBucketContents(level, dispensed.item.name, target)) {
+    const result = consumeWithRemainder(level, state, pos, dispensed, new ItemStack(level.registry.items.get('minecraft:bucket'), 1));
+    level.onLevelEvent?.('dispense', pos);
+    return result;
+  }
+  return defaultDispense(level, state, pos, dispensed);
+}
+
+/**
+ * BucketPickup.pickupBlock: a water/lava source or powder snow is taken
+ * (replaced by air), a waterlogged block is drained. Returns the filled
+ * bucket's item name, or null.
+ */
+function pickupBlock(level, pos, state) {
+  const block = level.blockOf(state);
+  if (block.isA('LiquidBlock')) {
+    if (block.get(state, 'level') !== 0) return null;
+    level.setBlock(pos, level.AIR, UPDATE_ALL | UPDATE_IMMEDIATE);
+    return block.name === 'minecraft:lava' ? 'minecraft:lava_bucket' : 'minecraft:water_bucket';
+  }
+  if (block.isA('PowderSnowBlock')) {
+    level.setBlock(pos, level.AIR, UPDATE_ALL | UPDATE_IMMEDIATE);
+    return 'minecraft:powder_snow_bucket';
+  }
+  if (block.isA('BubbleColumnBlock')) {
+    level.setBlock(pos, level.AIR, UPDATE_ALL | UPDATE_IMMEDIATE);
+    return 'minecraft:water_bucket';
+  }
+  if (block.propByName.has('waterlogged')) { // SimpleWaterloggedBlock
+    if (!block.get(state, 'waterlogged')) return null;
+    level.setBlockAndUpdate(pos, block.with(state, 'waterlogged', false));
+    if (!block.canSurvive(state, level, pos)) level.destroyBlock(pos, true);
+    return 'minecraft:water_bucket';
+  }
+  return null;
+}
+
+/** The empty-bucket behaviour: fill it from the block in front, else drop it like any item. */
+function dispenseEmptyBucket(level, state, pos, dispensed) {
+  const target = pos.relative(facingOf(level, state));
+  const filled = pickupBlock(level, target, level.getBlockState(target));
+  if (!filled) return defaultDispense(level, state, pos, dispensed);
+  const result = consumeWithRemainder(level, state, pos, dispensed, new ItemStack(level.registry.items.get(filled), 1));
+  level.onLevelEvent?.('dispense', pos);
+  return result;
+}
+
+/**
+ * ShulkerBoxDispenseBehavior: places the shulker box in front (facing away
+ * from the dispenser, or up when there is a block under that spot), with its
+ * contents. It fails into a block that cannot be replaced, or onto an entity
+ * that blocks building (TNT, minecarts, falling blocks).
+ */
+function dispenseShulkerBox(level, state, pos, dispensed) {
+  const R = level.registry;
+  const facing = facingOf(level, state);
+  const target = pos.relative(facing);
+  const clickedFace = R.isAir(level.getBlockState(target.below())) ? facing : UP;
+  let success = false;
+  const block = dispensed.item.block;
+  if (R.canBeReplaced(level.getBlockState(target)) && level.isInValidBounds(target)) {
+    const placed = block.with(block.defaultBlockState(), 'facing', clickedFace);
+    const box = new AABB(target.x, target.y, target.z, target.x + 1, target.y + 1, target.z + 1);
+    const obstructed = level.getEntities(null, box, e => !e.removed && e.blocksBuilding()).length > 0;
+    if (!obstructed && level.setBlock(target, placed, UPDATE_ALL | UPDATE_IMMEDIATE)) {
+      level.getBlockEntity(target)?.applyComponentsFromItemStack?.(dispensed);
+      block.setPlacedBy(level, target, level.getBlockState(target));
+      dispensed.shrink(1);
+      success = true;
+    }
+  }
+  level.onLevelEvent?.(success ? 'dispense' : 'dispense_fail', pos);
+  return dispensed;
+}
 
 /** MinecartDispenseItemBehavior: a cart on the rail in front (or on a rail one block below it), else the default drop. */
 function dispenseMinecart(level, state, pos, itemStack) {
@@ -212,10 +441,16 @@ function dispenseMinecart(level, state, pos, itemStack) {
   return itemStack;
 }
 
-/** DefaultDispenseItemBehavior: drop one item in front (as an item entity). */
+/** DispenserBlock.getDispensePosition: 0.7 blocks from the centre toward the front. */
+export function getDispensePosition(level, state, pos, scale = 0.7) {
+  const direction = level.registry.getValue(state, 'facing');
+  return [pos.x + 0.5 + scale * direction.dx, pos.y + 0.5 + scale * direction.dy, pos.z + 0.5 + scale * direction.dz];
+}
+
+/** DefaultDispenseItemBehavior.execute: one item is shot out of the front as an item entity. */
 function defaultDispense(level, state, pos, itemStack) {
-  const one = itemStack.split(1);
-  level.onDrop?.(one, pos.relative(level.registry.getValue(state, 'facing')));
+  const direction = level.registry.getValue(state, 'facing');
+  spawnItem(level, itemStack.split(1), 6, direction, getDispensePosition(level, state, pos));
   level.onLevelEvent?.('dispense', pos);
   return itemStack;
 }

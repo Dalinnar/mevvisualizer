@@ -43,6 +43,7 @@ export class FallingBlockEntity extends Entity {
   }
 
   getDefaultGravity() { return 0.04; }
+  blocksBuilding() { return true; }
 
   setHurtsEntities(damagePerDistance, damageMax) {
     this.hurtEntities = true;
