@@ -1,13 +1,13 @@
 // Ports of BaseRailBlock, RailState, RailBlock, PoweredRailBlock (powered and
 // activator rails) and DetectorRailBlock (26.3).
 //
-// Rails are not waterlogged here (no fluids yet). Detector rails need
-// minecarts (M5): until then nothing presses them, and one loaded as powered
-// turns off on its next tick.
+// Rails are not waterlogged here (no fluids yet). Detector rails are pressed
+// by minecarts (entityInside) and read container carts for comparators.
 
 import { Block } from './Block.js';
 import { BlockPos } from '../core/BlockPos.js';
 import { UP, HORIZONTAL } from '../core/Direction.js';
+import { getRedstoneSignalFromContainer } from '../blockentity/Containers.js';
 
 const NORTH_SOUTH = 'north_south', EAST_WEST = 'east_west';
 const ASCENDING_EAST = 'ascending_east', ASCENDING_WEST = 'ascending_west';
@@ -383,12 +383,16 @@ export class DetectorRailBlock extends BaseRailBlock {
 
   hasAnalogOutputSignal() { return true; }
 
-  /** Container minecarts on the rail (M5); 0 until entities exist. */
+  /** The first container minecart on the rail (comparator reads its fill level). */
   getAnalogOutputSignal(state, level, pos) {
+    if (this.get(state, 'powered')) {
+      const carts = this.getInteractingMinecarts(level, pos).filter(e => e.isContainer?.());
+      if (carts.length) return getRedstoneSignalFromContainer(carts[0]);
+    }
     return 0;
   }
 
-  /** Minecarts inside the 0.2-inset search box (needs M5 entities). */
+  /** Minecarts inside the 0.2-inset search box. */
   getInteractingMinecarts(level, pos) {
     return level.getEntitiesOfClass?.('AbstractMinecart', {
       minX: pos.x + 0.2, minY: pos.y, minZ: pos.z + 0.2,

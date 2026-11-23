@@ -85,6 +85,18 @@ export class Block {
   getAnalogOutputSignal(state, level, pos, direction) { return 0; }
   shouldChangedStateKeepBlockEntity(oldState) { return false; }
 
+  /**
+   * BlockBehaviour.onExplosionHit (DESTROY / DESTROY_WITH_DECAY): the block is
+   * removed (drops would be item entities, not simulated yet), then wasExploded.
+   */
+  onExplosionHit(state, level, pos, explosion) {
+    if (!level.registry.isAir(state)) {
+      level.setBlockAndUpdate(pos, level.AIR);
+      this.wasExploded(level, pos, explosion);
+    }
+  }
+  wasExploded(level, pos, explosion) {}
+
   /** @returns {any|null} a block entity for this block, or null */
   newBlockEntity(pos, state) { return null; }
 

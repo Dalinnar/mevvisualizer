@@ -35,6 +35,12 @@ export class JavaRandom {
     return this.next(24) / (1 << 24);
   }
 
+  /** BitRandomSource.nextDouble (LegacyRandomSource): 53 bits times the float constant 1.110223E-16F. */
+  nextDouble() {
+    const upper = this.next(26), lower = this.next(27);
+    return (upper * 134217728 + lower) * Math.fround(1.110223e-16);
+  }
+
   nextBoolean() {
     return this.next(1) !== 0;
   }

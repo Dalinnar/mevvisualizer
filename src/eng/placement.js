@@ -51,6 +51,20 @@ export function placementCandidates(registry, block, ctx) {
     return out;
   }
 
+  // Coral fans: standing on top, the wall fan on a side (StandingAndWallBlockItem, like torches).
+  if (block.isA('BaseCoralFanBlock') && !block.isA('BaseCoralWallFanBlock')) {
+    const wall = R.byName.get(block.name.replace(/_coral_fan$/, '_coral_wall_fan'));
+    const out = [];
+    for (const d of placeDirections(ctx)) {
+      if (d === DOWN) out.push(def);
+      else if (d.isHorizontal() && wall) out.push(wall.with(wall.defaultBlockState(), 'facing', d.opposite));
+    }
+    return out;
+  }
+  if (block.isA('BaseCoralWallFanBlock')) {
+    return placeDirections(ctx).filter(d => d.isHorizontal()).map(d => set(def, 'facing', d.opposite));
+  }
+
   // Bell: floor/ceiling on a top/bottom face; on a side, wall first, then floor, then ceiling.
   if (block.isA('BellBlock')) {
     const st = (attachment, facing) => set(set(def, 'attachment', attachment), 'facing', facing);

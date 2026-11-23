@@ -21,6 +21,9 @@ import {
 } from './AnalogBlocks.js';
 import { CrafterBlock, AbstractFurnaceBlock, BrewingStandBlock } from './WorkstationBlocks.js';
 import { LeavesBlock } from './LeavesBlock.js';
+import { TntBlock, SlimeBlock } from './TntBlock.js';
+import { WallBlock, FenceBlock, IronBarsBlock } from './ConnectingBlocks.js';
+import { BaseCoralPlantTypeBlock, BaseCoralWallFanBlock, CoralPlantBlock, CoralFanBlock, CoralWallFanBlock } from './CoralBlocks.js';
 
 export const BLOCK_CLASSES = {
   RedstoneWireBlock,
@@ -78,6 +81,16 @@ export const BLOCK_CLASSES = {
   AbstractFurnaceBlock,
   BrewingStandBlock,
   LeavesBlock,
+  TntBlock,
+  SlimeBlock,
+  BaseCoralPlantTypeBlock,
+  BaseCoralWallFanBlock,
+  CoralPlantBlock,
+  CoralFanBlock,
+  CoralWallFanBlock,
+  WallBlock,
+  FenceBlock,
+  IronBarsBlock,
 };
 
 /** Registry factory: builds the block object for one definition. */

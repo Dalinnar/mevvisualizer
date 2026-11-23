@@ -8,6 +8,8 @@ import { ContainerBlockEntity } from './Containers.js';
 import { ItemStack } from '../item/ItemStack.js';
 import { DOWN } from '../core/Direction.js';
 import { getBlockContainer } from './containerAccess.js';
+import { AABB } from '../phys/AABB.js';
+import { BlockPos } from '../core/BlockPos.js';
 
 export const MOVE_ITEM_SPEED = 8;
 
@@ -107,15 +109,19 @@ function isFullContainer(container, direction) {
 
 /** HopperBlockEntity.suckInItems (block containers only; item entities need M5). */
 export function suckInItems(level, hopper) {
-  const pos = hopper.pos.above();
-  const container = getContainerAt(level, pos);
+  const x = hopper.getLevelX ? hopper.getLevelX() : hopper.pos.x + 0.5;
+  const y = hopper.getLevelY ? hopper.getLevelY() : hopper.pos.y + 0.5;
+  const z = hopper.getLevelZ ? hopper.getLevelZ() : hopper.pos.z + 0.5;
+  const pos = new BlockPos(Math.floor(x), Math.floor(y + 1), Math.floor(z));
+  // getSourceContainer: the block above, or a container entity around (x, y + 1, z)
+  const container = getContainerAtPoint(level, pos, level.getBlockState(pos), x, y + 1, z);
   if (container) {
     for (const slot of getSlots(container, DOWN)) {
       if (tryTakeInItemFromSlot(hopper, container, slot, DOWN)) return true;
     }
     return false;
   }
-  // No container above: would pick up item entities unless a full block covers it.
+  // No container above: would pick up item entities unless a full block covers it (no item entities yet).
   return false;
 }
 
@@ -188,7 +194,18 @@ function canMergeItems(a, b) {
   return a.getCount() <= a.getMaxStackSize() && ItemStack.isSameItemSameComponents(a, b);
 }
 
-/** HopperBlockEntity.getContainerAt (block containers; container entities need M5). */
+/** HopperBlockEntity.getContainerAt: the block's container, else a container entity (minecart) in the block. */
 export function getContainerAt(level, pos) {
-  return getBlockContainer(level, pos, level.getBlockState(pos));
+  return getContainerAtPoint(level, pos, level.getBlockState(pos), pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
+}
+
+function getContainerAtPoint(level, pos, state, x, y, z) {
+  return getBlockContainer(level, pos, state) ?? getEntityContainer(level, x, y, z);
+}
+
+/** HopperBlockEntity.getEntityContainer: a random container entity in the 1x1x1 box around the point. */
+function getEntityContainer(level, x, y, z) {
+  if (!level.entities?.size) return null;
+  const entities = level.getEntities(null, new AABB(x - 0.5, y - 0.5, z - 0.5, x + 0.5, y + 0.5, z + 0.5), e => !!e.isContainer?.() && !e.removed);
+  return entities.length ? entities[level.random.nextInt(entities.length)] : null;
 }

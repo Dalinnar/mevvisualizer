@@ -14,6 +14,8 @@ import {
   getRedstoneSignalFromContainer,
 } from '../blockentity/Containers.js';
 import { HopperBlockEntity, addItem, getContainerAt } from '../blockentity/HopperBlockEntity.js';
+import { PrimedTnt } from '../entity/PrimedTnt.js';
+import { MINECART_TYPES } from '../entity/Minecarts.js';
 
 /** Containers.updateNeighboursAfterDestroy */
 function updateNeighboursAfterDestroy(state, level, pos) {
@@ -155,12 +157,59 @@ export class DispenserBlock extends Block {
     const slot = be.getRandomSlot(level.random);
     if (slot < 0) { level.onLevelEvent?.('dispense_fail', pos); return; }
     const itemStack = be.getItem(slot);
-    be.setItem(slot, defaultDispense(level, state, pos, itemStack));
+    const behavior = DISPENSE_BEHAVIORS[itemStack.item?.name] ?? defaultDispense;
+    be.setItem(slot, behavior(level, state, pos, itemStack));
   }
 
   affectNeighborsAfterRemoval(state, level, pos) { updateNeighboursAfterDestroy(state, level, pos); }
   getAnalogOutputSignal(state, level, pos) { return signalFromBlockEntity(level, pos); }
   newBlockEntity(pos, state) { return new DispenserBlockEntity(pos, state, 'DispenserBlock'); }
+}
+
+/**
+ * DispenserBlock.registerBehavior: item -> (level, state, pos, stack) => stack left in the slot.
+ * Only the ported ones; every other item uses the default (drop).
+ */
+const DISPENSE_BEHAVIORS = {
+  'minecraft:minecart': dispenseMinecart,
+  'minecraft:chest_minecart': dispenseMinecart,
+  'minecraft:hopper_minecart': dispenseMinecart,
+  'minecraft:tnt_minecart': dispenseMinecart,
+  'minecraft:furnace_minecart': dispenseMinecart,
+  /** DispenseItemBehavior for TNT: a primed TNT in front of the dispenser. */
+  'minecraft:tnt'(level, state, pos, itemStack) {
+    const target = pos.relative(level.registry.getValue(state, 'facing'));
+    level.addFreshEntity(new PrimedTnt(level, target.x + 0.5, target.y, target.z + 0.5));
+    itemStack.shrink(1);
+    level.onLevelEvent?.('dispense', pos);
+    return itemStack;
+  },
+};
+
+/** MinecartDispenseItemBehavior: a cart on the rail in front (or on a rail one block below it), else the default drop. */
+function dispenseMinecart(level, state, pos, itemStack) {
+  const R = level.registry;
+  const direction = R.getValue(state, 'facing');
+  const spawnX = pos.x + 0.5 + direction.dx * 1.125;
+  const spawnY = Math.floor(pos.y + 0.5) + direction.dy;
+  const spawnZ = pos.z + 0.5 + direction.dz * 1.125;
+  const front = pos.relative(direction);
+  const blockFront = level.getBlockState(front);
+  const isSlope = s => { const b = level.blockOf(s); return b.isA('BaseRailBlock') && b.get(s, 'shape').startsWith('ascending_'); };
+  let yOffset;
+  if (level.isInTag(blockFront, 'rails')) {
+    yOffset = isSlope(blockFront) ? 0.6 : 0.1;
+  } else {
+    if (!R.isAir(blockFront)) return defaultDispense(level, state, pos, itemStack);
+    const blockBelow = level.getBlockState(front.below());
+    if (!level.isInTag(blockBelow, 'rails')) return defaultDispense(level, state, pos, itemStack);
+    yOffset = direction.name !== 'down' && isSlope(blockBelow) ? -0.4 : -0.9;
+  }
+  const Cart = MINECART_TYPES[itemStack.item.name];
+  level.addFreshEntity(new Cart(level, spawnX, spawnY + yOffset, spawnZ));
+  itemStack.shrink(1);
+  level.onLevelEvent?.('dispense', pos);
+  return itemStack;
 }
 
 /** DefaultDispenseItemBehavior: drop one item in front (as an item entity). */

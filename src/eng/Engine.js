@@ -17,6 +17,8 @@ import { BlockPos } from './core/BlockPos.js';
 import { Block, UPDATE_ALL, UPDATE_IMMEDIATE } from './blocks/Block.js';
 import { ItemStack } from './item/ItemStack.js';
 import { placementCandidates } from './placement.js';
+import { MINECART_TYPES } from './entity/Minecarts.js';
+import { AABB } from './phys/AABB.js';
 
 export class Engine {
   /** @param {any} data parsed src/eng/data/blocks.json */
@@ -96,6 +98,22 @@ export class Engine {
     const R = this.registry, level = this.level;
     let pos = new BlockPos(x, y, z);
     const clicked = level.getBlockState(pos);
+    // A minecart in the clicked block: furnace carts take fuel (pushed away from the player).
+    const cart = this.minecartAt(x, y, z);
+    if (cart?.addFuel) {
+      const p = cart.position, l = look ?? [0, 0, 0];
+      if (cart.addFuel([p[0] - l[0], p[1], p[2] - l[2]], new ItemStack(item, 1))) return { x, y, z, used: true };
+    }
+    // MinecartItem.useOn: a minecart item on a rail spawns the cart.
+    const Cart = MINECART_TYPES[item.name];
+    if (Cart) {
+      if (!level.isInTag(clicked, 'rails')) return null;
+      const b = level.blockOf(clicked);
+      const shape = b.isA('BaseRailBlock') ? b.get(clicked, 'shape') : 'north_south';
+      const offset = shape.startsWith('ascending_') ? 0.5 : 0;
+      level.addFreshEntity(new Cart(level, x + 0.5, y + 0.0625 + offset, z + 0.5));
+      return { x, y, z, used: true };
+    }
     // Block.useItemOn first (e.g. composting); only blocks that port it react.
     const clickedBlock = level.blockOf(clicked);
     if (clickedBlock.useItemOn?.(new ItemStack(item, 1), clicked, level, pos)) return { x, y, z, used: true };
@@ -134,9 +152,19 @@ export class Engine {
     return this.blockItems.get(block) ?? null;
   }
 
-  /** Break a block (Level.destroyBlock). */
+  /** The first minecart touching the block cell (x, y, z), or null. */
+  minecartAt(x, y, z) {
+    return this.level.getEntitiesOfClass('AbstractMinecart', new AABB(x, y, z, x + 1, y + 1, z + 1))[0] ?? null;
+  }
+
+  /** Break a block (Level.destroyBlock). A minecart in the cell is broken first (it would drop as an item). */
   destroy(x, y, z) {
-    return this.level.destroyBlock(new BlockPos(x, y, z), true);
+    const cart = this.minecartAt(x, y, z);
+    if (cart) { cart.discard(); return true; }
+    const pos = new BlockPos(x, y, z);
+    const state = this.level.getBlockState(pos);
+    this.level.blockOf(state).playerWillDestroy?.(this.level, pos, state);
+    return this.level.destroyBlock(pos, true);
   }
 
   /**
@@ -170,10 +198,12 @@ export class Engine {
     return [...this.registry.items.values()].filter(i => i.name !== 'minecraft:air').map(i => ({ name: i.name, maxStackSize: i.maxStackSize }));
   }
 
-  /** The container block entity at a position (single chest half for chests), or null. */
+  /** The container block entity at a position (single chest half for chests), else a container minecart there, or null. */
   containerAt(x, y, z) {
     const be = this.level.getBlockEntity(new BlockPos(x, y, z));
-    return be?.isContainer?.() ? be : null;
+    if (be?.isContainer?.()) return be;
+    const cart = this.minecartAt(x, y, z);
+    return cart?.isContainer?.() ? cart : null;
   }
 
   /** { title, size, slots: [{ id, count, max } | null] } for the UI, or null. */
@@ -277,7 +307,9 @@ export class Engine {
     L.handlingTick = false; // ServerLevel.tick: cleared right after the block events
     yield { phase: 'blockEventsDone' };
 
-    // Entities: not simulated yet.
+    L.tickEntities();
+    yield { phase: 'entitiesDone' };
+
     L.tickBlockEntities();
     yield { phase: 'blockEntitiesDone' };
   }

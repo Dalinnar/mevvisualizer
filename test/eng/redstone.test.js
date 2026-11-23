@@ -167,7 +167,7 @@ test('stepping a tick yields phases, scheduled ticks and block events', () => {
     phases.push(s.phase);
     if (s.phase === 'end') break;
   }
-  assert.deepEqual(phases, ['start', 'blockTicksDone', 'randomTicksDone', 'blockEvent', 'blockEventsDone', 'blockEntitiesDone', 'end']);
+  assert.deepEqual(phases, ['start', 'blockTicksDone', 'randomTicksDone', 'blockEvent', 'blockEventsDone', 'entitiesDone', 'blockEntitiesDone', 'end']);
 });
 
 test('change feed reports net state changes', () => {

@@ -9,6 +9,8 @@
 import { BlockPos } from '../core/BlockPos.js';
 import { PistonMovingBlockEntity } from '../blockentity/PistonMovingBlockEntity.js';
 import { DOWN } from '../core/Direction.js';
+import { PrimedTnt } from '../entity/PrimedTnt.js';
+import { MINECART_TYPES } from '../entity/Minecarts.js';
 
 /** deepslate NBT tag -> plain JS value (duck-typed, so the engine doesn't depend on deepslate). */
 export function nbtToPlain(tag) {
@@ -82,7 +84,7 @@ export function loadRegionExtras(engine, regionNbt, origin) {
   const region = typeof regionNbt?.keys === 'function' ? nbtToPlain(regionNbt) : regionNbt;
   const level = engine.level;
   const [ox, oy, oz] = origin;
-  let blockEntities = 0, ticks = 0;
+  let blockEntities = 0, ticks = 0, entities = 0;
 
   for (const te of region.TileEntities || []) {
     const pos = new BlockPos(ox + te.x, oy + te.y, oz + te.z);
@@ -113,5 +115,27 @@ export function loadRegionExtras(engine, regionNbt, origin) {
     });
     ticks++;
   });
-  return { blockEntities, ticks };
+  // Entities saved with the schematic: primed TNT and minecarts. Unlike tile
+  // entities, Litematica stores their Pos relative to the region's Position
+  // (the corner it was selected from), which differs from the minimum corner
+  // along axes with a negative Size.
+  const size = region.Size || {};
+  const [ex0, ey0, ez0] = [ox, oy, oz].map((o, i) => {
+    const s = Number(size[['x', 'y', 'z'][i]] ?? 1);
+    return o - (s < 0 ? s + 1 : 0);
+  });
+  for (const en of region.Entities || []) {
+    const id = en.id ?? en.Id;
+    const p = en.Pos;
+    if (!Array.isArray(p)) continue;
+    const x = ex0 + Number(p[0]), y = ey0 + Number(p[1]), z = ez0 + Number(p[2]);
+    let entity = null;
+    if (id === 'minecraft:tnt') entity = new PrimedTnt(level, x, y, z, { random: false });
+    else if (MINECART_TYPES[id]) entity = new MINECART_TYPES[id](level, x, y, z);
+    if (!entity) continue;
+    entity.load(en);
+    level.addFreshEntity(entity);
+    entities++;
+  }
+  return { blockEntities, ticks, entities };
 }

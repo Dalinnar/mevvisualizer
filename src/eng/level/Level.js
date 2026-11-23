@@ -10,6 +10,7 @@ import { CollectingNeighborUpdater } from './NeighborUpdater.js';
 import { LevelTicks, TickPriority } from './LevelTicks.js';
 import { JavaRandom } from '../core/JavaRandom.js';
 import { skyDarken, sunAngle } from './DayTime.js';
+import { EntityStorage } from './EntityStorage.js';
 import {
   UPDATE_NEIGHBORS, UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE, UPDATE_SUPPRESS_DROPS, UPDATE_MOVE_BY_PISTON,
   UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, UPDATE_SKIP_ON_PLACE, UPDATE_ALL, UPDATE_LIMIT, UPDATE_SHAPE_ORDER, Block,
@@ -48,6 +49,9 @@ export class Level {
     this.debugUpdate = null;
     this.onDrop = null;
     this.log = null;
+    /** Entities (tick list + sections) and the Entity.ENTITY_COUNTER id source. */
+    this.entities = new EntityStorage();
+    this.entityCounter = 0;
     /** GameRules.RANDOM_TICK_SPEED */
     this.randomTickSpeed = 3;
     /** Level.randValue (getBlockRandomPos LCG); vanilla seeds it randomly */
@@ -363,6 +367,9 @@ export class Level {
   // keeps its place in the level's ticker list; a position whose ticker was
   // removed gets a new wrapper at the end of the list.
 
+  /** The existing block entity at (x, y, z), without creating one. */
+  blockEntityAt(x, y, z) { return this.blockEntities.get(posKey(x, y, z)); }
+
   /** Level.getBlockEntity (IMMEDIATE: creates a missing block entity on demand). */
   getBlockEntity(pos) {
     let be = this.blockEntities.get(pos.key);
@@ -455,6 +462,35 @@ export class Level {
     // compaction above only touched entries that existed at the start.
     list.length = w;
     this.tickingBlockEntities = false;
+  }
+
+  // ---- entities ----------------------------------------------------------------------
+
+  /** ServerLevel.addFreshEntity */
+  addFreshEntity(entity) {
+    entity.level = this;
+    this.entities.add(entity);
+    return true;
+  }
+
+  /** Called by Entity.discard(). */
+  removeEntity(entity) { this.entities.remove(entity); }
+
+  /** Level.getEntities(except, box, predicate) */
+  getEntities(except, box, predicate = null) { return this.entities.getEntities(except, box, predicate); }
+
+  /** Level.getEntitiesOfClass: by entity type id or vanilla class name (e.g. 'AbstractMinecart'). */
+  getEntitiesOfClass(type, box, predicate = null) {
+    return this.entities.getEntities(null, box, e => (e.type === type || e.isA(type)) && (!predicate || predicate(e)));
+  }
+
+  /** The entity phase of ServerLevel.tick. */
+  tickEntities() {
+    for (const entity of this.entities.tickSnapshot()) {
+      if (entity.removed) continue;
+      entity.commonTick();
+      entity.tick();
+    }
   }
 
   // ---- random ticks (ServerLevel.tickChunk) --------------------------------------

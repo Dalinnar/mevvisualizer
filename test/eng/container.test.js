@@ -165,7 +165,7 @@ test('litematic block entities: hopper items and comparator outputs load (hopper
     { x: 1, y: 0, z: 3, id: 'minecraft:hopper', TransferCooldown: 0, Items: [{ Slot: 0, id: 'minecraft:barrel', count: 5 }], components: {} },
     { x: 1, y: 0, z: 4, id: 'minecraft:comparator', OutputSignal: 1, components: {} },
   ] };
-  assert.deepEqual(loadRegionExtras(e, region, [0, 0, 0]), { blockEntities: 4, ticks: 0 });
+  assert.deepEqual(loadRegionExtras(e, region, [0, 0, 0]), { blockEntities: 4, ticks: 0, entities: 0 });
   assert.deepEqual(e.getContainer(1, 0, 3).slots[0], { id: 'minecraft:barrel', count: 5, max: 64 });
   assert.equal(count(e, 1, 0, 2), 0);
   assert.equal(e.level.getBlockEntity(new (await import('../../src/eng/core/BlockPos.js')).BlockPos(1, 0, 4)).getOutputSignal(), 1);
