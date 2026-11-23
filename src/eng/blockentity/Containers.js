@@ -29,8 +29,21 @@ export class ContainerBlockEntity extends BlockEntity {
     this.setChanged();
   }
 
-  /** ContainerHelper.removeItem */
+  /**
+   * BaseContainerBlockEntity.removeItem: ContainerHelper.removeItem, then
+   * setChanged when something was taken. A hopper that fails to pull an item
+   * still takes it out and puts it back, so each attempt makes comparators
+   * next to the container re-check (and compare-mode comparators update the
+   * block in front of them): a known BUD source.
+   */
   removeItem(slot, count) {
+    const result = this.removeItemNoSideEffects(slot, count);
+    if (!result.isEmpty()) this.setChanged();
+    return result;
+  }
+
+  /** ContainerHelper.removeItem */
+  removeItemNoSideEffects(slot, count) {
     const s = this.items[slot];
     return slot >= 0 && slot < this.items.length && s && !s.isEmpty() && count > 0 ? s.split(count) : ItemStack.EMPTY;
   }

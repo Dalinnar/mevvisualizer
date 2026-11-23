@@ -170,3 +170,19 @@ test('litematic block entities: hopper items and comparator outputs load (hopper
   assert.equal(count(e, 1, 0, 2), 0);
   assert.equal(e.level.getBlockEntity(new (await import('../../src/eng/core/BlockPos.js')).BlockPos(1, 0, 4)).getOutputSignal(), 1);
 });
+
+test('a hopper failing to pull from a barrel still makes a compare comparator update the block in front (BUD)', () => {
+  const e = makeEngine();
+  e.place(0, 2, 0, 'barrel[facing=up]');
+  e.addToContainer(0, 2, 0, { id: 'blaze_rod', count: 1 });
+  e.place(0, 1, 0, 'hopper[facing=east]');
+  for (let i = 0; i < 5; i++) e.setContainerSlot(0, 1, 0, i, { id: 'coal', count: 1 }); // no room for the blaze rod
+  e.place(1, 1, 0, 'stone'); // the hopper points into stone: no pushing
+  e.place(1, 2, 0, 'comparator[facing=west]'); // reads the barrel, outputs east
+  e.ticks(6);
+  // a BUD-powered sticky piston in front of the comparator (powered, never updated)
+  e.setRaw(2, 2, 0, 'sticky_piston[facing=up,extended=false]');
+  e.ticks(6);
+  assert.equal(e.registry.getValue(e.getState(2, 2, 0), 'extended'), true);
+  assert.equal(e.getContainer(0, 2, 0).slots[0]?.id, 'minecraft:blaze_rod'); // the item never really left
+});

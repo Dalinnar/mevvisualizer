@@ -29,6 +29,9 @@ export class HopperBlockEntity extends ContainerBlockEntity {
 
   save() { return { ...super.save(), TransferCooldown: this.cooldownTime }; }
 
+  /** HopperBlockEntity.removeItem: ContainerHelper.removeItem, no setChanged (unlike other containers). */
+  removeItem(slot, count) { return this.removeItemNoSideEffects(slot, count); }
+
   /** HopperBlockEntity.setItem: unlike other containers, no setChanged here. */
   setItem(slot, stack) {
     this.items[slot] = stack;
