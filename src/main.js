@@ -1505,9 +1505,9 @@ async function init() {
         gl.enable(gl.CULL_FACE);
       }
     }, prevCameraState ? prevCameraState.center : center, prevCameraState ? prevCameraState.viewDist : fitViewDist, (clientX, clientY, viewMatrix, event) => {
-      // While simulating, a click uses the block under it (lever, button, …),
-      // Shift+click breaks it, and regions are never selected.
-      if (simBridge) { simClick(clientX, clientY, viewMatrix, event?.shiftKey); return; }
+      // While simulating, a left click breaks the block under it (right click
+      // uses / places, see the contextmenu handler); regions are never selected.
+      if (simBridge) { simClick(clientX, clientY, viewMatrix); return; }
       // Region selection by click is opt-in (View > Select regions by clicking),
       // so ordinary clicks don't keep selecting (e.g. the only region).
       if (!document.getElementById('toggle-region-select')?.checked) return;
@@ -1920,7 +1920,7 @@ async function init() {
     if (b) playerInventory?.select(Number(b.dataset.hotbar));
   });
 
-  // Right-click: place the hotbar item; middle-click: pick block (Shift+left-click breaks, see simClick).
+  // Left click breaks (simClick), right click uses / places, middle click picks the block.
   const faceDirection = n => SIM_DIRECTIONS.find(d => d.dx === n[0] && d.dy === n[1] && d.dz === n[2]);
   function simPick(e) {
     if (!simBridge || !currentCamera?.lastViewMatrix) return null;
@@ -1928,13 +1928,21 @@ async function init() {
     return pickBlockAt(canvas, e.clientX, e.clientY, currentCamera.lastViewMatrix, getActiveProjMatrix(),
       currentBuilder, currentRenderer.mesher.origin, view.lo, view.hi);
   }
+  // Right-click, in vanilla's order: the clicked block first (open a container,
+  // flip a lever, ...), then the held item is placed. Shift+right-click with an
+  // item skips the block (place against a lever or chest); with an empty hand
+  // it still uses the block, like vanilla.
   canvas.addEventListener('contextmenu', e => {
     if (!simBridge) return;
     e.preventDefault();
     const pick = simPick(e);
     if (!pick) return;
+    const hit = pick.hit, face = faceDirection(pick.face);
     const item = playerInventory?.selectedItem;
-    if (item) simBridge.placeItem(...pick.hit, faceDirection(pick.face), item, pick.dir, pick.at);
+    const sneaking = e.shiftKey && !!item;
+    if (!sneaking && simBridge.isContainer(...hit)) { openContainerDialog(hit); return; }
+    if (item) simBridge.placeItem(...hit, face, item, pick.dir, pick.at, { sneaking });
+    else if (simBridge.isUsable(...hit)) simBridge.use(...hit, pick.dir, face, pick.at);
   });
   canvas.addEventListener('mousedown', e => { if (simBridge && e.button === 1) e.preventDefault(); }); // no autoscroll
   canvas.addEventListener('auxclick', e => {
@@ -1945,21 +1953,14 @@ async function init() {
     if (item) playerInventory?.pick(item);
   });
 
-  // Click in the 3D view while simulating: containers open their inventory,
-  // usable blocks (lever, button, ...) are used.
-  function simClick(clientX, clientY, viewMatrix, breakBlock = false) {
+  // Left click (without dragging) in the 3D view while simulating: break the
+  // block, like creative mode.
+  function simClick(clientX, clientY, viewMatrix) {
     const view = currentRenderer.mainView;
     const pick = pickBlockAt(canvas, clientX, clientY, viewMatrix, getActiveProjMatrix(),
       currentBuilder, currentRenderer.mesher.origin, view.lo, view.hi);
     if (!pick) return false;
-    const hit = pick.hit;
-    if (breakBlock) { simBridge.destroy(...hit); return true; }
-    if (simBridge.isContainer(...hit)) {
-      openContainerDialog(hit);
-      return true;
-    }
-    if (!simBridge.isUsable(...hit)) return false;
-    simBridge.use(...hit, pick.dir, faceDirection(pick.face), pick.at);
+    simBridge.destroy(...pick.hit);
     return true;
   }
 

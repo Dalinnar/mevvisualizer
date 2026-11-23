@@ -174,10 +174,10 @@ export class SimBridge {
    * Player places an item against `face` of the block at viewer coords; `click`
    * is the clicked point in viewer coords. Returns viewer coords or null.
    */
-  placeItem(x, y, z, face, itemId, look, click = null) {
+  placeItem(x, y, z, face, itemId, look, click = null, opts = {}) {
     const [ox, oy, oz] = this.offset;
     const engineClick = click && [click[0] + ox, click[1] + oy, click[2] + oz];
-    const at = this.engine.placeItem(x + ox, y + oy, z + oz, face, itemId, look, engineClick);
+    const at = this.engine.placeItem(x + ox, y + oy, z + oz, face, itemId, look, engineClick, opts);
     this.sync();
     return at && [at.x - ox, at.y - oy, at.z - oz];
   }

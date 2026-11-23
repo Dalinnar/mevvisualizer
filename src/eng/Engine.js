@@ -92,9 +92,13 @@ export class Engine {
    * coordinates (optional; door hinges and trapdoor halves use it). Like
    * vanilla: a replaceable clicked block is replaced, otherwise the block goes
    * next to the clicked face; the first candidate state that can survive is used.
+   * The order is MultiPlayerGameMode.useItemOn: unless the player sneaks (an
+   * item in hand then skips the block), the clicked block reacts first
+   * (Block.useItemOn, e.g. composting, then useWithoutItem: levers, buttons,
+   * repeaters...); only if it does nothing is the item used (placed).
    * @returns {{x:number,y:number,z:number,used?:boolean}|null} where it was placed
    */
-  placeItem(x, y, z, face, itemId, look, click = null) {
+  placeItem(x, y, z, face, itemId, look, click = null, { sneaking = false } = {}) {
     const item = this.registry.items.get(itemId.includes(':') ? itemId : 'minecraft:' + itemId);
     if (!item) return null;
     const R = this.registry, level = this.level;
@@ -106,6 +110,12 @@ export class Engine {
       const p = cart.position, l = look ?? [0, 0, 0];
       if (cart.addFuel([p[0] - l[0], p[1], p[2] - l[2]], new ItemStack(item, 1))) return { x, y, z, used: true };
     }
+    // The clicked block first: Block.useItemOn (only blocks that port it react), then useWithoutItem.
+    const clickedBlock = level.blockOf(clicked);
+    if (!sneaking) {
+      if (clickedBlock.useItemOn?.(new ItemStack(item, 1), clicked, level, pos)) return { x, y, z, used: true };
+      if (this.isUsable(x, y, z) && this.use(x, y, z, look, face, click)) return { x, y, z, used: true };
+    }
     // MinecartItem.useOn: a minecart item on a rail spawns the cart.
     const Cart = MINECART_TYPES[item.name];
     if (Cart) {
@@ -116,12 +126,9 @@ export class Engine {
       level.addFreshEntity(new Cart(level, x + 0.5, y + 0.0625 + offset, z + 0.5));
       return { x, y, z, used: true };
     }
-    // Block.useItemOn first (e.g. composting); only blocks that port it react.
-    const clickedBlock = level.blockOf(clicked);
-    if (clickedBlock.useItemOn?.(new ItemStack(item, 1), clicked, level, pos)) return { x, y, z, used: true };
     const block = item.block;
     if (!block) return null;
-    if (block.isA('ScaffoldingBlock')) return this.placeScaffolding(block, pos, face, look);
+    if (block.isA('ScaffoldingBlock')) return this.placeScaffolding(block, pos, face, look, sneaking);
     const replacing = R.canBeReplaced(clicked) && !R.isAir(clicked);
     if (!replacing) pos = pos.relative(face);
     const target = level.getBlockState(pos);
@@ -145,7 +152,7 @@ export class Engine {
    * distance below 7 where it goes. It does not need to survive (mustSurvive
    * is false): one placed at distance 7 falls on its first tick.
    */
-  placeScaffolding(block, pos, face, look) {
+  placeScaffolding(block, pos, face, look, sneaking = false) {
     const R = this.registry, level = this.level;
     const clicked = level.getBlockState(pos);
     let target = null;
@@ -155,8 +162,8 @@ export class Engine {
       if (ScaffoldingBlock.getDistance(level, pos) === STABILITY_MAX_DISTANCE) return null;
       target = pos;
     } else {
-      // up, or the way the player faces when clicking the top face (the player is not sneaking)
-      const direction = face === UP ? horizontalDirection(look ?? [0, 0, 1]) : UP;
+      // sneaking: out along the clicked face; otherwise up, or the way the player faces when clicking the top
+      const direction = sneaking ? face : face === UP ? horizontalDirection(look ?? [0, 0, 1]) : UP;
       let horizontalDistance = 0;
       let p = pos.relative(direction);
       while (horizontalDistance < 7) {
