@@ -22,6 +22,8 @@ import { UP } from './core/Direction.js';
 import { MINECART_TYPES } from './entity/Minecarts.js';
 import { AABB } from './phys/AABB.js';
 import { dropItemStack } from './entity/ItemEntity.js';
+import { placeItemFrame, ITEM_FRAME_TYPES } from './entity/ItemFrame.js';
+import { LecternBlockEntity, LecternBlock } from './blocks/LecternBlock.js';
 
 /**
  * A container slot as the viewer sees it: { id, count, max }, plus the item's
@@ -32,6 +34,24 @@ function slotView(s) {
   if (s.components) v.components = structuredClone(s.components);
   if (s.isDamageableItem() && s.getDamageValue() > 0) { v.damage = s.getDamageValue(); v.maxDamage = s.getMaxDamage(); }
   return v;
+}
+
+/** Ray vs AABB (slab method): the entry distance, or null when it misses. */
+function rayBox(o, d, b) {
+  let t0 = 0, t1 = Infinity;
+  const mins = [b.minX, b.minY, b.minZ], maxs = [b.maxX, b.maxY, b.maxZ];
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-12) {
+      if (o[i] < mins[i] || o[i] > maxs[i]) return null;
+      continue;
+    }
+    let a = (mins[i] - o[i]) / d[i], c = (maxs[i] - o[i]) / d[i];
+    if (a > c) [a, c] = [c, a];
+    t0 = Math.max(t0, a);
+    t1 = Math.min(t1, c);
+    if (t0 > t1) return null;
+  }
+  return t0;
 }
 
 export class Engine {
@@ -125,8 +145,13 @@ export class Engine {
     // The clicked block first: Block.useItemOn (only blocks that port it react), then useWithoutItem.
     const clickedBlock = level.blockOf(clicked);
     if (!sneaking) {
-      if (clickedBlock.useItemOn?.(new ItemStack(item, 1), clicked, level, pos)) return { x, y, z, used: true };
+      if (clickedBlock.useItemOn?.(new ItemStack(item, 1, components && structuredClone(components)), clicked, level, pos)) return { x, y, z, used: true };
       if (this.isUsable(x, y, z) && this.use(x, y, z, look, face, click)) return { x, y, z, used: true };
+    }
+    // HangingEntityItem.useOn: an item frame hangs on the clicked face.
+    if (ITEM_FRAME_TYPES[item.name]) {
+      const frame = placeItemFrame(level, item.name, pos, face);
+      return frame ? { x: frame.pos.x, y: frame.pos.y, z: frame.pos.z, used: true } : null;
     }
     // MinecartItem.useOn: a minecart item on a rail spawns the cart.
     const Cart = MINECART_TYPES[item.name];
@@ -278,6 +303,109 @@ export class Engine {
   /** Whether right-clicking this block does something in the engine. */
   isUsable(x, y, z) {
     return this.level.blockOf(this.getState(x, y, z)).useWithoutItem !== Block.prototype.useWithoutItem;
+  }
+
+  /** Runs a player action now, or after the tick being stepped (player input is handled between ticks). */
+  playerAction(fn) {
+    if (this.current) { this.pendingActions.push(fn); return true; }
+    return fn();
+  }
+
+  // ---- entities the player can click (item frames) ------------------------------------
+
+  entityById(id) {
+    for (const e of this.level.entities.all()) if (e.id === id && !e.removed) return e;
+    return null;
+  }
+
+  /**
+   * The nearest item frame along a ray (origin and normalized dir in engine
+   * coordinates) closer than maxT: { id, t, type, item, rotation } or null.
+   */
+  pickEntity(origin, dir, maxT = Infinity) {
+    let best = null;
+    for (const e of this.level.entities.all()) {
+      if (e.removed || !e.isA('ItemFrame')) continue;
+      const t = rayBox(origin, dir, e.getBoundingBox());
+      if (t !== null && t <= maxT && (!best || t < best.t)) best = { entity: e, t };
+    }
+    return best && { id: best.entity.id, t: best.t, ...this.entityView(best.entity) };
+  }
+
+  entityView(e) {
+    const item = e.getItem?.();
+    return { type: e.type, item: item && !item.isEmpty() ? slotView(item) : null, rotation: e.getRotation?.() ?? 0 };
+  }
+
+  /** Player right-click on an entity holding `stack` ({ id, components } or null): frames take the item or rotate it. */
+  interactEntity(id, stack = null) {
+    return this.playerAction(() => {
+      const e = this.entityById(id);
+      return !!e?.interact?.(stack ? this.makeStack({ ...stack, count: 1 }) : ItemStack.EMPTY);
+    });
+  }
+
+  /** Player left-click on an entity (creative): a frame loses its item, an empty frame breaks. */
+  attackEntity(id) {
+    return this.playerAction(() => !!this.entityById(id)?.attackByPlayer?.());
+  }
+
+  /** Middle click on an entity: the item it picks as (slot view), or null. */
+  entityPickResult(id) {
+    const s = this.entityById(id)?.getPickResult?.();
+    return s && !s.isEmpty() ? slotView(s) : null;
+  }
+
+  // ---- lecterns ------------------------------------------------------------------------
+
+  lecternAt(x, y, z) {
+    const be = this.level.blockEntityAt(x, y, z);
+    return be instanceof LecternBlockEntity ? be : null;
+  }
+
+  /** { book, page, pageCount, signal } of a lectern holding a book, else null. */
+  getLectern(x, y, z) {
+    const be = this.lecternAt(x, y, z);
+    if (!be || be.getBook().isEmpty()) return null;
+    const state = this.getState(x, y, z);
+    return {
+      book: slotView(be.getBook()), page: be.getPage(), pageCount: be.pageCount,
+      signal: this.level.blockOf(state).getAnalogOutputSignal(state, this.level, be.pos),
+    };
+  }
+
+  /** LecternMenu page buttons: turn to a page (clamped; a change pulses the lectern). */
+  setLecternPage(x, y, z, page) {
+    return this.playerAction(() => {
+      const be = this.lecternAt(x, y, z);
+      if (!be) return false;
+      be.setPage(page);
+      return true;
+    });
+  }
+
+  /** LecternMenu "take book": the book's slot view (for the player's inventory), or null. */
+  takeLecternBook(x, y, z) {
+    if (this.current) this.tick(); // finish the stepped tick first: the book is needed now
+    const be = this.lecternAt(x, y, z);
+    if (!be || be.getBook().isEmpty()) return null;
+    return slotView(be.removeBook());
+  }
+
+  /**
+   * Puts a book and quill with `pages` empty pages on the lectern, replacing
+   * the book there (as if the player took it, wrote it and put it back).
+   */
+  putLecternBook(x, y, z, pages) {
+    return this.playerAction(() => {
+      const be = this.lecternAt(x, y, z);
+      if (!be) return false;
+      if (!be.getBook().isEmpty()) be.removeBook();
+      const n = Math.max(0, Math.min(100, Math.floor(pages)));
+      const content = { pages: Array.from({ length: n }, () => ({ raw: '' })) };
+      const book = this.makeStack({ id: 'minecraft:writable_book', count: 1, components: { 'minecraft:writable_book_content': content } });
+      return LecternBlock.tryPlaceBook(this.level, be.pos, this.level.getBlockState(be.pos), book);
+    });
   }
 
   // ---- containers & items ------------------------------------------------------

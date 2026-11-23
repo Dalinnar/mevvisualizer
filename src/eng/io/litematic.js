@@ -13,6 +13,7 @@ import { PrimedTnt } from '../entity/PrimedTnt.js';
 import { MINECART_TYPES } from '../entity/Minecarts.js';
 import { FallingBlockEntity } from '../entity/FallingBlockEntity.js';
 import { ItemEntity } from '../entity/ItemEntity.js';
+import { ITEM_FRAME_TYPES } from '../entity/ItemFrame.js';
 import { ItemStack } from '../item/ItemStack.js';
 
 /** deepslate NBT tag -> plain JS value (duck-typed, so the engine doesn't depend on deepslate). */
@@ -118,7 +119,7 @@ export function loadRegionExtras(engine, regionNbt, origin) {
     });
     ticks++;
   });
-  // Entities saved with the schematic: primed TNT and minecarts. Unlike tile
+  // Entities saved with the schematic: primed TNT, minecarts, items and item frames. Unlike tile
   // entities, Litematica stores their Pos relative to the region's Position
   // (the corner it was selected from), which differs from the minimum corner
   // along axes with a negative Size.
@@ -137,6 +138,11 @@ export function loadRegionExtras(engine, regionNbt, origin) {
     else if (MINECART_TYPES[id]) entity = new MINECART_TYPES[id](level, x, y, z);
     else if (id === 'minecraft:falling_block') entity = new FallingBlockEntity(level, x, y, z, level.registry.block('sand').defaultBlockState());
     else if (id === 'minecraft:item') entity = new ItemEntity(level, x, y, z, ItemStack.EMPTY, 0, 0, 0);
+    else if (ITEM_FRAME_TYPES[id]) {
+      // the cell and facing come from Pos and Facing (load)
+      entity = new ITEM_FRAME_TYPES[id](level, new BlockPos(Math.floor(x), Math.floor(y), Math.floor(z)), DOWN);
+      entity.setPosRaw(x, y, z);
+    }
     if (!entity) continue;
     entity.load(en);
     level.addFreshEntity(entity);

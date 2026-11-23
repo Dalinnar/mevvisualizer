@@ -171,20 +171,21 @@ placement origin) so a build is simulated at its real coordinates.
 - [x] Copper bulb, crafter, bell, redstone ore, tripwire, daylight detector (time-of-day control in the viewer when one exists), cauldrons, cake, respawn anchor, end portal frame, beehive, jukebox, decorated pot, furnaces, brewing stand (see M3.7); random ticks
 - [x] Leaves: distance updates (leaf BUDs / observer chains) and decay
 - [x] Coral fans (coral TNT dupers), wall/fence/pane connections
+- [x] Lecterns: LecternBlock/LecternBlockEntity (book placement, page count from the book's content, comparator floor(page / (pages - 1) * 14) + 1, 2-tick pulse on a page turn, strong power down, book dropped when broken); viewer lectern dialog (turn pages, take the book, replace it with a book of N pages)
+- [x] Item frames and glow item frames (entities): HangingEntityItem placement on any face, right-click puts the item in / rotates it, left-click (creative) takes it out / breaks the frame, comparators read rotation + 1 through a conductor (ComparatorBlock.getItemFrame, none when two frames face the same way there), survival check every 100 ticks, broken at once by pistons and explosions; litematic loading; drawn with the block/item_frame model and the item
 - [x] M2 pistons: PistonBaseBlock (QC, events 0/1/2), PistonStructureResolver (12 limit, slime/honey, collision reorder), PistonHeadBlock, MovingPistonBlock, PistonMovingBlockEntity (B36, finalTick, 3-tick move), per-position ticker rebinding like LevelChunk, locational deleteAfterMove (JavaHashMap); interpolated moving-block rendering
 
 ### Missing (known gaps, roughly in priority order)
 - [ ] **Comparison oracle** (M4). Until it exists, "1:1" means "ported line by line", not "verified".
-- [ ] Recipes: crafter products and brewing (the data is in `data/minecraft/recipe`); furnace experience. Lectern and chiseled bookshelf.
+- [ ] Recipes: crafter products and brewing (the data is in `data/minecraft/recipe`); furnace experience. Chiseled bookshelf.
 - [ ] Sky light engine (daylight detectors use open-sky = 15, any opaque block above = 0), weather.
-- [ ] Dispenser item behaviours (placing blocks/shulkers, buckets, bone meal, projectiles, …): every item currently uses the default "drop" behaviour, and dropped items vanish until item entities exist.
+- [ ] Dispenser item behaviours still missing: projectiles (arrows, fire charges, wind charges), bone meal, armor stands, boats. (TNT, minecarts, flint and steel, buckets and shulker boxes are ported.)
 - [ ] Trapped chest signal (needs players viewing it) and container minecarts.
-- [ ] Item rendering in the 3D view (items in hoppers are visible in the inventory dialog only).
 - [ ] Entities (M5): pistons pushing/launching entities (slime bounce, honey drag), item entities, TNT, minecarts, falling blocks, pressure plates, tripwire,
-      detector rails, item frames (comparator reads them), arrows on buttons/targets.
+      detector rails, arrows on buttons/targets. (Item entities, TNT, minecarts, falling blocks, pressure plates and item frames are done.)
 - [ ] Detector rail pressing and comparator reading (needs minecarts), daylight detector, sculk sensors,
       calibrated sculk, lightning rod, bells,
-      copper bulb, crafter, trial blocks, lectern, jukebox, cauldron analog output.
+      copper bulb, crafter, trial blocks, jukebox, cauldron analog output.
 - [ ] Right-click with an item only runs `useItemOn` for blocks that port it (composter); vanilla
       also falls back to `useWithoutItem` (e.g. a lever toggles even with a block in hand).
 - [ ] Copper weathering of doors/trapdoors (random ticks), wind charges and explosions toggling

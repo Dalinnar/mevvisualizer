@@ -74,6 +74,8 @@ export class Registry {
     this.instrument = Uint8Array.from(data.instrument || []);
     /** collision shape index per state; shapes[i] = flat boxes [minX,minY,minZ,maxX,maxY,maxZ,...] */
     this.collision = Uint16Array.from(data.collision || []);
+    /** outline (targeting) shape index per state, into the same shapes table */
+    this.outline = Uint16Array.from(data.outline || data.collision || []);
     this.shapes = (data.shapes || [[]]).map(a => Float64Array.from(a));
     this.stateCount = this.flags.length;
     this.stateToBlock = new Uint16Array(this.stateCount);
@@ -256,6 +258,8 @@ export class Registry {
 
   /** Collision boxes of a state (block-local, flat Float64Array of 6 numbers per box). */
   getCollisionBoxes(state) { return this.shapes[this.collision[state]] ?? this.shapes[0]; }
+  /** Outline boxes of a state (BlockState.getShape: what the player can click), same format. */
+  getOutlineBoxes(state) { return this.shapes[this.outline[state]] ?? this.shapes[0]; }
 
   // Block properties (BlockBehaviour.Properties): [explosionResistance, friction, speedFactor, jumpFactor, bounceRestitution]
   getExplosionResistance(state) { return this.blockOf(state).physics?.[0] ?? 0; }

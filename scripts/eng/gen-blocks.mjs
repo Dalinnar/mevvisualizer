@@ -257,6 +257,8 @@ const out = {
   // collision shape per state: index into shapes; each shape is a flat list of boxes
   // [minX, minY, minZ, maxX, maxY, maxZ, ...] (VoxelShape.toAabbs, empty CollisionContext)
   collision: dump.states.collision,
+  // outline shape per state (getShape: what the player targets), index into the same shapes
+  outline: dump.states.outline,
   shapes: dump.states.shapes,
 };
 

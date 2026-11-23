@@ -1,6 +1,7 @@
 // Ports of DiodeBlock, RepeaterBlock and ComparatorBlock (26.3).
 
 import { Block, UPDATE_CLIENTS } from './Block.js';
+import { AABB } from '../phys/AABB.js';
 import { DOWN, UP, DIRECTIONS } from '../core/Direction.js';
 import { TickPriority } from '../level/LevelTicks.js';
 import { ComparatorBlockEntity } from '../blockentity/BlockEntity.js';
@@ -199,13 +200,21 @@ export class ComparatorBlock extends DiodeBlock {
       targetPos = targetPos.relative(direction);
       targetState = level.getBlockState(targetPos);
       targetBlock = level.blockOf(targetState);
-      // Item frames are entities (M5): none yet.
-      const itemFrameOrBlockSignal = targetBlock.hasAnalogOutputSignal(targetState)
-        ? targetBlock.getAnalogOutputSignal(targetState, level, targetPos, direction.opposite)
-        : null;
-      if (itemFrameOrBlockSignal !== null) resultSignal = itemFrameOrBlockSignal;
+      const itemFrame = this.getItemFrame(level, direction, targetPos);
+      const itemFrameOrBlockSignal = Math.max(
+        itemFrame === null ? -Infinity : itemFrame.getAnalogOutput(),
+        targetBlock.hasAnalogOutputSignal(targetState) ? targetBlock.getAnalogOutputSignal(targetState, level, targetPos, direction.opposite) : -Infinity,
+      );
+      if (itemFrameOrBlockSignal !== -Infinity) resultSignal = itemFrameOrBlockSignal;
     }
     return resultSignal;
+  }
+
+  /** ComparatorBlock.getItemFrame: the one item frame in that cell facing the comparator's way (none if several). */
+  getItemFrame(level, direction, tPos) {
+    const frames = level.getEntitiesOfClass('ItemFrame', new AABB(tPos.x, tPos.y, tPos.z, tPos.x + 1, tPos.y + 1, tPos.z + 1),
+      e => e.getDirection() === direction);
+    return frames.length === 1 ? frames[0] : null;
   }
 
   /** Right-click toggles compare/subtract. */
