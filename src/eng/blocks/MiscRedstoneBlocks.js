@@ -116,7 +116,7 @@ export class BellBlock extends Block {
     if (this.get(state, 'attachment') !== 'single_wall') return state;
     const axis = this.get(state, 'facing').axis;
     const R = level.registry;
-    const sturdy = (p, d) => R.isFaceSturdy(level.getBlockState(p), d, 'FULL');
+    const sturdy = (p, d) => level.isFaceSturdy(level.getBlockState(p), p, d, 'FULL');
     const doubleAttached = (axis === 'x' && sturdy(pos.west(), EAST) && sturdy(pos.east(), WEST))
       || (axis === 'z' && sturdy(pos.north(), SOUTH) && sturdy(pos.south(), NORTH));
     return doubleAttached ? this.with(state, 'attachment', 'double_wall') : state;
@@ -130,11 +130,11 @@ export class BellBlock extends Block {
     }
     if (directionToNeighbour.axis === this.get(state, 'facing').axis) {
       const R = level.registry;
-      if (attachment === 'double_wall' && !R.isFaceSturdy(neighbourState, directionToNeighbour, 'FULL')) {
+      if (attachment === 'double_wall' && !level.isFaceSturdy(neighbourState, neighbourPos, directionToNeighbour, 'FULL')) {
         return this.with(this.with(state, 'attachment', 'single_wall'), 'facing', directionToNeighbour.opposite);
       }
       if (attachment === 'single_wall' && connectedDirection.opposite === directionToNeighbour
-        && R.isFaceSturdy(neighbourState, this.get(state, 'facing'), 'FULL')) {
+        && level.isFaceSturdy(neighbourState, neighbourPos, this.get(state, 'facing'), 'FULL')) {
         return this.with(state, 'attachment', 'double_wall');
       }
     }
@@ -195,7 +195,7 @@ export class TripWireHookBlock extends Block {
   canSurvive(state, level, pos) {
     const direction = this.get(state, 'facing');
     const relative = pos.relative(direction.opposite);
-    return direction.isHorizontal() && level.registry.isFaceSturdy(level.getBlockState(relative), direction, 'FULL');
+    return direction.isHorizontal() && level.isFaceSturdy(level.getBlockState(relative), relative, direction, 'FULL');
   }
 
   updateShape(state, level, pos, directionToNeighbour, neighbourPos, neighbourState) {

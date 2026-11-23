@@ -148,6 +148,6 @@ export class Block {
   static canSupportCenter(level, belowPos, direction) {
     const state = level.getBlockState(belowPos);
     if (direction === DOWN && level.isInTag(state, 'unstable_bottom_center')) return false;
-    return level.registry.isFaceSturdy(state, direction, 'CENTER');
+    return level.isFaceSturdy(state, belowPos, direction, 'CENTER');
   }
 }

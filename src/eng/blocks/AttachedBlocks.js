@@ -10,7 +10,7 @@ export class FaceAttachedHorizontalDirectionalBlock extends Block {
 
   static canAttach(level, pos, direction) {
     const relative = pos.relative(direction);
-    return level.registry.isFaceSturdy(level.getBlockState(relative), direction.opposite);
+    return level.isFaceSturdy(level.getBlockState(relative), relative, direction.opposite);
   }
 
   updateShape(state, level, pos, directionToNeighbour, neighbourPos, neighbourState) {

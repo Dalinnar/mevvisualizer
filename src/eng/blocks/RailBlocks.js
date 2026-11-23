@@ -18,7 +18,7 @@ const isSlope = shape => shape.startsWith('ascending_');
 
 /** BlockBehaviour.canSupportRigidBlock */
 function canSupportRigidBlock(level, pos) {
-  return level.registry.isFaceSturdy(level.getBlockState(pos), UP, 'RIGID');
+  return level.isFaceSturdy(level.getBlockState(pos), pos, UP, 'RIGID');
 }
 
 /** BaseRailBlock.isRail(state) */

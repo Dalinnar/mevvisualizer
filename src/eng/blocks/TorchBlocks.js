@@ -19,7 +19,7 @@ export class BaseTorchBlock extends Block {
 /** WallTorchBlock.canSurvive(level, pos, facing) */
 function wallTorchCanSurvive(level, pos, facing) {
   const relativePos = pos.relative(facing.opposite);
-  return level.registry.isFaceSturdy(level.getBlockState(relativePos), facing);
+  return level.isFaceSturdy(level.getBlockState(relativePos), relativePos, facing);
 }
 
 export class WallTorchBlock extends BaseTorchBlock {

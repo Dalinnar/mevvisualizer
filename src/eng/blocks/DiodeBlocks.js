@@ -12,7 +12,7 @@ export class DiodeBlock extends Block {
   }
 
   canSurviveOn(level, neighborPos, neighborState) {
-    return level.registry.isFaceSturdy(neighborState, UP, 'RIGID');
+    return level.isFaceSturdy(neighborState, neighborPos, UP, 'RIGID');
   }
 
   tick(state, level, pos) {

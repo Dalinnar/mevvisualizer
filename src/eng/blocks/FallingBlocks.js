@@ -63,7 +63,7 @@ export class ConcretePowderBlock extends FallingBlock {
       if (direction.name !== 'down' || canSolidify(level, blockState)) {
         testPos = pos.relative(direction);
         blockState = level.getBlockState(testPos);
-        if (canSolidify(level, blockState) && !level.registry.isFaceSturdy(blockState, direction.opposite, 'FULL')) return true;
+        if (canSolidify(level, blockState) && !level.isFaceSturdy(blockState, testPos, direction.opposite, 'FULL')) return true;
       }
     }
     return false;

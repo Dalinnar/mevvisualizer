@@ -22,7 +22,7 @@ function gateConnects(level, state, direction) {
   return block.isA('FenceGateBlock') && block.get(state, 'facing').axis === direction.getClockWise().axis;
 }
 
-const sturdy = (level, state, face) => level.registry.isFaceSturdy(state, face, 'FULL');
+const sturdy = (level, state, pos, face) => level.isFaceSturdy(state, pos, face, 'FULL');
 
 /** Fences and panes: one boolean property per side. */
 class CrossCollisionConnecting extends Block {
@@ -33,7 +33,7 @@ class CrossCollisionConnecting extends Block {
     if (this.propByName.has('waterlogged')) s = this.with(s, 'waterlogged', false);
     for (const d of SIDES) {
       const n = level.getBlockState(pos.relative(d));
-      s = this.with(s, d.name, this.connectsTo(level, n, sturdy(level, n, d.opposite), d.opposite));
+      s = this.with(s, d.name, this.connectsTo(level, n, sturdy(level, n, pos.relative(d), d.opposite), d.opposite));
     }
     return s;
   }
@@ -41,7 +41,7 @@ class CrossCollisionConnecting extends Block {
   updateShape(state, level, pos, directionToNeighbour, neighbourPos, neighbourState) {
     if (!directionToNeighbour.isHorizontal()) return super.updateShape(state, level, pos, directionToNeighbour, neighbourPos, neighbourState);
     const opposite = directionToNeighbour.opposite;
-    return this.with(state, directionToNeighbour.name, this.connectsTo(level, neighbourState, sturdy(level, neighbourState, opposite), opposite));
+    return this.with(state, directionToNeighbour.name, this.connectsTo(level, neighbourState, sturdy(level, neighbourState, neighbourPos, opposite), opposite));
   }
 }
 
@@ -99,7 +99,7 @@ export class WallBlock extends Block {
   getStateForPlacement(state, level, pos) {
     const c = SIDES.map(d => {
       const n = level.getBlockState(pos.relative(d));
-      return this.connectsTo(level, n, sturdy(level, n, d.opposite), d.opposite);
+      return this.connectsTo(level, n, sturdy(level, n, pos.relative(d), d.opposite), d.opposite);
     });
     let s = this.defaultBlockState();
     if (this.propByName.has('waterlogged')) s = this.with(s, 'waterlogged', false);
@@ -113,7 +113,7 @@ export class WallBlock extends Block {
     }
     const opposite = directionToNeighbour.opposite;
     const c = SIDES.map(d => (d === directionToNeighbour
-      ? this.connectsTo(level, neighbourState, sturdy(level, neighbourState, opposite), opposite)
+      ? this.connectsTo(level, neighbourState, sturdy(level, neighbourState, neighbourPos, opposite), opposite)
       : this.isConnected(state, d.name)));
     return this.updateWallShape(level, state, level.getBlockState(pos.above()), ...c);
   }

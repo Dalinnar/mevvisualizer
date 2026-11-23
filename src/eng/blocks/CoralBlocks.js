@@ -42,7 +42,7 @@ export class BaseCoralPlantTypeBlock extends Block {
   }
 
   canSurvive(state, level, pos) {
-    return level.registry.isFaceSturdy(level.getBlockState(pos.below()), UP, 'FULL');
+    return level.isFaceSturdy(level.getBlockState(pos.below()), pos.below(), UP, 'FULL');
   }
 }
 
@@ -53,7 +53,7 @@ export class BaseCoralWallFanBlock extends BaseCoralPlantTypeBlock {
 
   canSurvive(state, level, pos) {
     const facing = this.get(state, 'facing');
-    return level.registry.isFaceSturdy(level.getBlockState(pos.relative(facing.opposite)), facing, 'FULL');
+    return level.isFaceSturdy(level.getBlockState(pos.relative(facing.opposite)), pos.relative(facing.opposite), facing, 'FULL');
   }
 }
 

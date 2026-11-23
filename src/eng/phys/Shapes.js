@@ -176,3 +176,45 @@ export function collisionShapeAt(level, x, y, z, state) {
   }
   return collisionShapeOf(level.registry, state);
 }
+
+// SupportType shapes projected onto a face: CENTER is Block.column(2, 0, 10),
+// RIGID is the full block minus Block.column(12, 0, 16).
+const CENTER_BOX = [7 / 16, 0, 7 / 16, 9 / 16, 10 / 16, 9 / 16];
+
+/**
+ * SupportType.isSupporting for a shape given as boxes (block-local, 6 numbers
+ * per box): the face shape (VoxelShape.getFaceShape, the layer of the shape
+ * at that face) must cover the support shape projected onto the face.
+ */
+export function boxesFaceSturdy(boxes, dir, support = 'FULL') {
+  const a = dir.axis === 'x' ? 0 : dir.axis === 'y' ? 1 : 2;
+  const u = a === 0 ? 1 : 0, v = a === 2 ? 1 : 2;
+  const p = (dir.dx + dir.dy + dir.dz) > 0 ? 1 - 1e-7 : 1e-7;
+  const rects = [];
+  for (let i = 0; i < boxes.length; i += 6) {
+    if (boxes[i + a] <= p && p < boxes[i + 3 + a]) rects.push([boxes[i + u], boxes[i + v], boxes[i + 3 + u], boxes[i + 3 + v]]);
+  }
+  if (!rects.length) return false;
+  const covered = (u0, v0, u1, v1) => {
+    const us = new Set([u0, u1]), vs = new Set([v0, v1]);
+    for (const r of rects) {
+      if (r[0] > u0 && r[0] < u1) us.add(r[0]);
+      if (r[2] > u0 && r[2] < u1) us.add(r[2]);
+      if (r[1] > v0 && r[1] < v1) vs.add(r[1]);
+      if (r[3] > v0 && r[3] < v1) vs.add(r[3]);
+    }
+    const su = [...us].sort((x, y) => x - y), sv = [...vs].sort((x, y) => x - y);
+    for (let i = 0; i + 1 < su.length; i++) for (let j = 0; j + 1 < sv.length; j++) {
+      const cu = (su[i] + su[i + 1]) / 2, cv = (sv[j] + sv[j + 1]) / 2;
+      if (!rects.some(r => r[0] <= cu && cu <= r[2] && r[1] <= cv && cv <= r[3])) return false;
+    }
+    return true;
+  };
+  if (support === 'CENTER') return covered(CENTER_BOX[u], CENTER_BOX[v], CENTER_BOX[3 + u], CENTER_BOX[3 + v]);
+  if (support === 'RIGID' && a === 1) {
+    const e = 2 / 16, f = 14 / 16;
+    return covered(0, 0, 1, e) && covered(0, f, 1, 1) && covered(0, e, e, f) && covered(f, e, 1, f);
+  }
+  // FULL, or RIGID on a side face (the ring projects onto the whole face).
+  return covered(0, 0, 1, 1);
+}

@@ -105,7 +105,7 @@ export class DoorBlock extends Block {
   canSurvive(state, level, pos) {
     const belowState = level.getBlockState(pos.below());
     return this.get(state, 'half') === 'lower'
-      ? level.registry.isFaceSturdy(belowState, UP, 'FULL')
+      ? level.isFaceSturdy(belowState, pos.below(), UP, 'FULL')
       : this.is(belowState);
   }
 }

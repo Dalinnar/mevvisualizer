@@ -105,7 +105,7 @@ export class RedstoneWireBlock extends Block {
     if (canConnectUp) {
       const isPlaceableAbove = level.blockOf(relativeState).isA('TrapDoorBlock') || this.canSurviveOn(level, relativePos, relativeState);
       if (isPlaceableAbove && RedstoneWireBlock.shouldConnectToPos(level, relativePos.above())) {
-        if (level.registry.isFaceSturdy(relativeState, direction.opposite)) return UPSIDE;
+        if (level.isFaceSturdy(relativeState, relativePos, direction.opposite)) return UPSIDE;
         return SIDE;
       }
     }
@@ -121,7 +121,7 @@ export class RedstoneWireBlock extends Block {
   }
 
   canSurviveOn(level, relativePos, relativeState) {
-    return level.registry.isFaceSturdy(relativeState, UP) || level.HOPPER.is(relativeState);
+    return level.isFaceSturdy(relativeState, relativePos, UP) || level.HOPPER.is(relativeState);
   }
 
   /** DefaultRedstoneWireEvaluator.updatePowerStrength */

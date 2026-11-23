@@ -11,6 +11,7 @@ import { LevelTicks, TickPriority } from './LevelTicks.js';
 import { JavaRandom } from '../core/JavaRandom.js';
 import { skyDarken, sunAngle } from './DayTime.js';
 import { EntityStorage } from './EntityStorage.js';
+import { boxesFaceSturdy } from '../phys/Shapes.js';
 import {
   UPDATE_NEIGHBORS, UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE, UPDATE_SUPPRESS_DROPS, UPDATE_MOVE_BY_PISTON,
   UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, UPDATE_SKIP_ON_PLACE, UPDATE_ALL, UPDATE_LIMIT, UPDATE_SHAPE_ORDER, Block,
@@ -369,6 +370,19 @@ export class Level {
 
   /** The existing block entity at (x, y, z), without creating one. */
   blockEntityAt(x, y, z) { return this.blockEntities.get(posKey(x, y, z)); }
+
+  /**
+   * BlockState.isFaceSturdy(level, pos, direction, supportType). States with a
+   * fixed shape use the dumped table; a moving block (moving_piston has a
+   * dynamic shape) asks its block entity for the current collision shape.
+   */
+  isFaceSturdy(state, pos, dir, support = 'FULL') {
+    if (this.MOVING_PISTON.is(state)) {
+      const be = this.blockEntityAt(pos.x, pos.y, pos.z);
+      return be?.getCollisionBoxes ? boxesFaceSturdy(be.getCollisionBoxes(this), dir, support) : false;
+    }
+    return this.registry.isFaceSturdy(state, dir, support);
+  }
 
   /** Level.getBlockEntity (IMMEDIATE: creates a missing block entity on demand). */
   getBlockEntity(pos) {

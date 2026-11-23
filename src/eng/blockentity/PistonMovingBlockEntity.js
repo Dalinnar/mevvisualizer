@@ -178,6 +178,11 @@ export class PistonMovingBlockEntity extends BlockEntity {
    * in the direction an entity is being pushed (NOCLIP) are ignored while moving.
    */
   getCollisionShape(level) {
+    return new GridShape(this.getCollisionBoxes(level));
+  }
+
+  /** The boxes of getCollisionShape (block-local, 6 numbers per box). */
+  getCollisionBoxes(level) {
     const R = level.registry;
     const boxes = [];
     const movedBlock = level.blockOf(this.movedState);
@@ -197,7 +202,7 @@ export class PistonMovingBlockEntity extends BlockEntity {
       const b = R.getCollisionBoxes(state);
       for (let i = 0; i < b.length; i += 6) boxes.push(b[i] + dx, b[i + 1] + dy, b[i + 2] + dz, b[i + 3] + dx, b[i + 4] + dy, b[i + 5] + dz);
     }
-    return new GridShape(Float64Array.from(boxes));
+    return Float64Array.from(boxes);
   }
 
   /** moveByPositionAndProgress */
