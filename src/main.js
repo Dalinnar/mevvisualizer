@@ -7,6 +7,7 @@ import { DoubleRangeSlider } from './slider.js';
 import { FastStructureRenderer } from './chunkMesher.js';
 import { SimBridge } from './sim/SimBridge.js';
 import { ContainerDialog } from './sim/ContainerDialog.js';
+import { LecternDialog } from './sim/LecternDialog.js';
 import { PlayerInventory } from './sim/PlayerInventory.js';
 import { DIRECTIONS as SIM_DIRECTIONS } from './eng/core/Direction.js';
 const { Mesh, Quad, Vertex, Vector, ShaderProgram } = deepslate;
@@ -148,7 +149,34 @@ function rayIntersectsAABB(origin, dir, min, max) {
 // [lo, hi] count, so hidden layers can't be clicked. Returns the block's
 // world coords, the clicked face normal, the ray direction and the clicked
 // point (world coords), or null.
-function pickBlockAt(canvas, clientX, clientY, viewMatrix, projMatrix, builder, origin, lo, hi) {
+// Nearest hit of a ray (o + t * dir) on a block's outline boxes (block-local, 6
+// numbers per box) placed at cell: { t, axis } of the entered face, or null.
+function rayHitBoxes(o, dir, boxes, cell) {
+  let best = null;
+  for (let b = 0; b < boxes.length; b += 6) {
+    let tmin = -Infinity, tmax = Infinity, axis = 0;
+    let miss = false;
+    for (let i = 0; i < 3; i++) {
+      const lo = cell[i] + boxes[b + i], hi = cell[i] + boxes[b + 3 + i], d = dir[i];
+      if (Math.abs(d) < 1e-12) {
+        if (o[i] < lo || o[i] > hi) { miss = true; break; }
+        continue;
+      }
+      let t1 = (lo - o[i]) / d, t2 = (hi - o[i]) / d;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      if (t1 > tmin) { tmin = t1; axis = i; }
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) { miss = true; break; }
+    }
+    if (!miss && tmin >= 0 && (!best || tmin < best.t)) best = { t: tmin, axis };
+  }
+  return best;
+}
+
+// shapeOf(x, y, z) (optional): the outline boxes of the block there, so a click
+// passes over the empty parts of small blocks (a comparator in front of a
+// container); without it, or when it returns null, every block is a full cube.
+function pickBlockAt(canvas, clientX, clientY, viewMatrix, projMatrix, builder, origin, lo, hi, shapeOf = null) {
   if (!viewMatrix) return null;
   const { origin: o, dir } = screenPointToRay(canvas, clientX, clientY, viewMatrix, projMatrix);
   const b = builder.getActualBounds();
@@ -176,7 +204,16 @@ function pickBlockAt(canvas, clientX, clientY, viewMatrix, projMatrix, builder, 
   let tEnter = 0; // ray parameter (from p) where it entered the current cell
   for (let s = 0; s < maxSteps; s++) {
     const wx = cell[0] + origin[0], wy = cell[1] + origin[1], wz = cell[2] + origin[2];
-    if (wy >= lo && wy <= hi && builder.getBlock(wx, wy, wz)) {
+    const boxes = wy >= lo && wy <= hi && builder.getBlock(wx, wy, wz) ? (shapeOf?.(wx, wy, wz) ?? true) : null;
+    if (boxes && boxes !== true) {
+      const h = rayHitBoxes(o, dir, boxes, cell);
+      if (h) {
+        const face = [0, 0, 0];
+        face[h.axis] = dir[h.axis] > 0 ? -1 : 1;
+        const at = o.map((v, i) => v + dir[i] * h.t + origin[i]);
+        return { hit: [wx, wy, wz], face, dir, at };
+      }
+    } else if (boxes) {
       const face = [0, 0, 0];
       face[axis] = -step[axis];
       // Clicked point in world coordinates, on the entered face of the cell.
@@ -352,7 +389,7 @@ async function init() {
     simBridge = null, currentRegions = null,
     // Inventory dialog for containers while simulating (created on first use),
     // and the player's inventory/hotbar (created when a simulation starts).
-    containerDialog = null, playerInventory = null;
+    containerDialog = null, lecternDialog = null, playerInventory = null;
 
   // Shows/hides every panel section that only makes sense once a litematic
   // is loaded (region editing, stacking, size).
@@ -1840,7 +1877,7 @@ async function init() {
       // For headless drivers and the console, like window.mevRenderer.
       window.mevSim = simBridge;
       simBridge.setTps(Number(simEls.tps.value) || 20);
-      simBridge.onStatus = st => { renderSimStatus(st); containerDialog?.refresh(); };
+      simBridge.onStatus = st => { renderSimStatus(st); containerDialog?.refresh(); lecternDialog?.refresh(); };
       if (!playerInventory) {
         playerInventory = new PlayerInventory(simBridge.engine.itemList());
         playerInventory.onChange = () => { renderHotbar(); containerDialog?.refresh(); };
@@ -1862,6 +1899,7 @@ async function init() {
   // Reads the DOM directly: buildAndRender may call this before simEls exists.
   function stopSimulation() {
     containerDialog?.close();
+    lecternDialog?.close();
     const hotbar = document.getElementById('sim-hotbar');
     if (hotbar) hotbar.hidden = true;
     simBridge?.dispose();
@@ -1886,6 +1924,18 @@ async function init() {
       toggleSlot: i => simBridge?.toggleContainerSlot(x, y, z, i),
       label: `${x} ${y} ${z}`,
     }, itemCatalog, simBridge.engine.itemList(), playerInventory);
+  }
+
+  function openLecternDialog(pos) {
+    lecternDialog ??= new LecternDialog();
+    const [x, y, z] = pos;
+    lecternDialog.open({
+      view: () => simBridge?.getLectern(x, y, z) ?? null,
+      setPage: page => simBridge?.setLecternPage(x, y, z, page),
+      take: () => { const book = simBridge?.takeLecternBook(x, y, z); if (book) playerInventory?.add(book); },
+      putBook: pages => simBridge?.putLecternBook(x, y, z, pages),
+      label: `${x} ${y} ${z}`,
+    });
   }
 
   function openInventory() {
@@ -1921,12 +1971,24 @@ async function init() {
   });
 
   // Left click breaks (simClick), right click uses / places, middle click picks the block.
+  // outline boxes of the simulated block, so clicks reach blocks behind small ones
+  const simOutline = (x, y, z) => simBridge?.outlineAt(x, y, z) ?? null;
   const faceDirection = n => SIM_DIRECTIONS.find(d => d.dx === n[0] && d.dy === n[1] && d.dz === n[2]);
   function simPick(e) {
     if (!simBridge || !currentCamera?.lastViewMatrix) return null;
     const view = currentRenderer.mainView;
     return pickBlockAt(canvas, e.clientX, e.clientY, currentCamera.lastViewMatrix, getActiveProjMatrix(),
-      currentBuilder, currentRenderer.mesher.origin, view.lo, view.hi);
+      currentBuilder, currentRenderer.mesher.origin, view.lo, view.hi, simOutline);
+  }
+  // Entities under the cursor (item frames), when nearer than the block hit:
+  // the ray in viewer coordinates, cut off at the block's hit point.
+  function simEntityPick(clientX, clientY, viewMatrix, blockPick) {
+    if (!simBridge || !viewMatrix) return null;
+    const { origin: o, dir } = screenPointToRay(canvas, clientX, clientY, viewMatrix, getActiveProjMatrix());
+    const mo = currentRenderer.mesher.origin;
+    const origin = [o[0] + mo[0], o[1] + mo[1], o[2] + mo[2]];
+    const maxT = blockPick ? Math.hypot(...blockPick.at.map((v, i) => v - origin[i])) : Infinity;
+    return simBridge.pickEntity(origin, dir, maxT);
   }
   // Right-click, in vanilla's order: the clicked block first (open a container,
   // flip a lever, ...), then the held item is placed. Shift+right-click with an
@@ -1935,30 +1997,47 @@ async function init() {
   canvas.addEventListener('contextmenu', e => {
     if (!simBridge) return;
     e.preventDefault();
+    simUse(e);
+  });
+  function simUse(e) {
     const pick = simPick(e);
+    // an item frame in front: it takes the held item, or turns its own
+    const entity = simEntityPick(e.clientX, e.clientY, currentCamera?.lastViewMatrix, pick);
+    if (entity) {
+      const held = playerInventory?.slots[playerInventory.active];
+      simBridge.interactEntity(entity.id, held ? { id: held.id, components: held.components ?? null } : null);
+      return;
+    }
     if (!pick) return;
     const hit = pick.hit, face = faceDirection(pick.face);
     const item = playerInventory?.selectedItem;
     const sneaking = e.shiftKey && !!item;
     if (!sneaking && simBridge.isContainer(...hit)) { openContainerDialog(hit); return; }
+    if (!sneaking && simBridge.getLectern(...hit)) { openLecternDialog(hit); return; }
     if (item) simBridge.placeItem(...hit, face, item, pick.dir, pick.at, { sneaking, components: playerInventory.slots[playerInventory.active]?.components ?? null });
     else if (simBridge.isUsable(...hit)) simBridge.use(...hit, pick.dir, face, pick.at);
-  });
+  }
   canvas.addEventListener('mousedown', e => { if (simBridge && e.button === 1) e.preventDefault(); }); // no autoscroll
   canvas.addEventListener('auxclick', e => {
     if (!simBridge || e.button !== 1) return;
     e.preventDefault();
-    const pick = simPick(e);
-    const item = pick && simBridge.itemForBlock(...pick.hit);
-    if (item) playerInventory?.pick(item);
+    simPickItem(e);
   });
+  function simPickItem(e) {
+    const pick = simPick(e);
+    const entity = simEntityPick(e.clientX, e.clientY, currentCamera?.lastViewMatrix, pick);
+    const item = entity ? simBridge.entityPickResult(entity.id)?.id : pick && simBridge.itemForBlock(...pick.hit);
+    if (item) playerInventory?.pick(item);
+  }
 
   // Left click (without dragging) in the 3D view while simulating: break the
   // block, like creative mode.
   function simClick(clientX, clientY, viewMatrix) {
     const view = currentRenderer.mainView;
     const pick = pickBlockAt(canvas, clientX, clientY, viewMatrix, getActiveProjMatrix(),
-      currentBuilder, currentRenderer.mesher.origin, view.lo, view.hi);
+      currentBuilder, currentRenderer.mesher.origin, view.lo, view.hi, simOutline);
+    const entity = simEntityPick(clientX, clientY, viewMatrix, pick);
+    if (entity) { simBridge.attackEntity(entity.id); return true; }
     if (!pick) return false;
     simBridge.destroy(...pick.hit, stack => playerInventory?.add(stack) ?? stack.count);
     return true;

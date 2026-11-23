@@ -121,6 +121,46 @@ export function itemBlockMatrix(x, y, z, spin) {
 }
 
 /**
+ * ItemFrameRenderer: the frame model (block/item_frame, 0..1 block space)
+ * turned to face `direction` around the centre of the frame's cell
+ * (horizontal: Y by 180 - toYRot; floor/ceiling: X by -90 * step, Y by 180).
+ */
+export function itemFrameMatrix(x, y, z, direction) {
+  const yRot = { south: 0, west: 90, north: 180, east: 270 }[direction];
+  const [xr, yr] = yRot === undefined ? [-90 * (direction === 'up' ? 1 : -1), 180] : [0, 180 - yRot];
+  return mat.chain(mat.translate(x + 0.5, y + 0.5, z + 0.5), mat.rotX(xr * DEG), mat.rotY(yr * DEG));
+}
+
+/** The frame model itself: itemFrameMatrix, then the block model's (-0.5, -0.5, -0.5). */
+export function itemFrameModelMatrix(frame) {
+  return mat.chain(frame, mat.translate(-0.5, -0.5, -0.5));
+}
+
+/**
+ * Where the framed item goes: 7/16 back towards the wall, turned rotation * 45
+ * degrees around the frame's normal, half size (ItemDisplayContext.FIXED of
+ * item/generated turns it 180 degrees; block/block shrinks it to 0.5 again).
+ */
+export function framedItemMatrix(frame, rotation, isBlock) {
+  const base = mat.chain(frame, mat.translate(0, 0, 0.4375), mat.rotZ(rotation * 45 * DEG), mat.scale(0.5));
+  return isBlock ? mat.chain(base, mat.scale(0.5), mat.translate(-0.5, -0.5, -0.5)) : mat.chain(base, mat.rotY(Math.PI));
+}
+
+/** A flat item sprite: the unit square centred on the origin in the XY plane, through `m`, drawn both ways. */
+export function spriteMesh(uv, m) {
+  const p = [[0.5, -0.5, 0], [-0.5, -0.5, 0], [-0.5, 0.5, 0], [0.5, 0.5, 0]].map(q => mat.apply(m, ...q));
+  const [u0, v0, u1, v1] = uv;
+  // readable from +z, like the south face of item/generated (u grows with x)
+  const t = [[u1, v1], [u0, v1], [u0, v0], [u1, v0]];
+  const lim = [Math.min(u0, u1), Math.min(v0, v1), Math.max(u0, u1), Math.max(v0, v1)];
+  const n = normal(p[0], p[1], p[2]);
+  const out = [];
+  quad(out, p, t, lim, n);
+  quad(out, [p[1], p[0], p[3], p[2]], [t[1], t[0], t[3], t[2]], lim, [-n[0], -n[1], -n[2]]);
+  return new Float32Array(out);
+}
+
+/**
  * ModelPart.Cube: 8 corners and 6 faces with the vanilla box UV layout.
  * Polygon UVs: vertex 0 -> (u1, v0), 1 -> (u0, v0), 2 -> (u0, v1), 3 -> (u1, v1).
  */

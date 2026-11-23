@@ -9,7 +9,10 @@ import { loadFromStructureBuilder, loadRegionExtras } from '../eng/io/litematic.
 import { PistonMovingBlockEntity } from '../eng/blockentity/PistonMovingBlockEntity.js';
 import { DaylightDetectorBlockEntity } from '../eng/blocks/MiscRedstoneBlocks.js';
 import { PrimedTnt } from '../eng/entity/PrimedTnt.js';
-import { minecartMesh, minecartContentsMatrix, itemSpriteMesh, itemBlockMatrix } from './EntityModels.js';
+import {
+  minecartMesh, minecartContentsMatrix, itemSpriteMesh, itemBlockMatrix,
+  itemFrameMatrix, itemFrameModelMatrix, framedItemMatrix, spriteMesh,
+} from './EntityModels.js';
 
 const num = tag => Number(tag?.value ?? tag);
 
@@ -192,6 +195,27 @@ export class SimBridge {
 
   itemForBlock(x, y, z) { return this.engine.itemForBlock(...this._e(x, y, z)); }
 
+  // Entities the player clicks (item frames). Ray origin in viewer coords.
+  /** The nearest item frame along the ray within maxT: { id, t, type, item, rotation } or null. */
+  pickEntity(origin, dir, maxT = Infinity) { return this.engine.pickEntity(this._e(...origin), dir, maxT); }
+  /** Right-click with the held stack ({ id, components } or null). */
+  interactEntity(id, stack) { const r = this.engine.interactEntity(id, stack); this.sync(); return r; }
+  /** Left-click (creative): the frame's item comes out, or an empty frame breaks. */
+  attackEntity(id) { const r = this.engine.attackEntity(id); this.sync(); return r; }
+  entityPickResult(id) { return this.engine.entityPickResult(id); }
+
+  // Lecterns (viewer coords).
+  getLectern(x, y, z) { return this.engine.getLectern(...this._e(x, y, z)); }
+  setLecternPage(x, y, z, page) { const r = this.engine.setLecternPage(...this._e(x, y, z), page); this.sync(); return r; }
+  takeLecternBook(x, y, z) { const r = this.engine.takeLecternBook(...this._e(x, y, z)); this.sync(); return r; }
+  putLecternBook(x, y, z, pages) { const r = this.engine.putLecternBook(...this._e(x, y, z), pages); this.sync(); return r; }
+
+  /** Outline boxes of the block at viewer coords (BlockState.getShape: what a click can hit). */
+  outlineAt(x, y, z) {
+    const [ex, ey, ez] = this._e(x, y, z);
+    return this.engine.registry.getOutlineBoxes(this.engine.getState(ex, ey, ez));
+  }
+
   /** Whether the world has a daylight detector (the viewer then shows a time-of-day control). */
   hasDaylightDetector() {
     return this.engine.level.blockEntitiesOf(DaylightDetectorBlockEntity).length > 0;
@@ -301,6 +325,7 @@ export class SimBridge {
     const tnt = this.engine.state('tnt'), flash = this.engine.state('white_concrete');
     const cartFloor = this.engine.state('iron_trapdoor[half=bottom,open=false,facing=north]');
     const display = new Map();
+    let still = 0; // entries that never move (item frames)
     for (const e of level.entities.all()) {
       if (e.removed) continue;
       const ex = e.xo + (e.x - e.xo) * a, ey = e.yo + (e.y - e.yo) * a, ez = e.zo + (e.z - e.zo) * a;
@@ -317,6 +342,21 @@ export class SimBridge {
         const wx = ex - ox, wy = ey - oy + bob, wz = ez - oz;
         if (look.uv) out.push({ mesh: itemSpriteMesh(look.uv, wx, wy, wz, spin) });
         else out.push({ p: this.paletteIndex(look.state), matrix: itemBlockMatrix(wx, wy, wz, spin) });
+      } else if (e.isA('ItemFrame')) {
+        // ItemFrameRenderer: the frame model (block/item_frame, or the map variant) and the item, half size
+        const { x, y, z } = e.pos;
+        if (y < view.lo || y > view.hi) continue;
+        const frame = itemFrameMatrix(x - ox, y - oy, z - oz, e.getDirection().name);
+        if (!e.invisible) {
+          const map = e.hasFramedMap() ? 'true' : 'false';
+          const p = this.builder.internState({ Name: e.type, Properties: { map } });
+          out.push({ p, matrix: itemFrameModelMatrix(frame) });
+          still++;
+        }
+        const look = e.getItem().isEmpty() ? null : this.itemLook(e.getItem());
+        if (look?.uv) out.push({ mesh: spriteMesh(look.uv, framedItemMatrix(frame, e.getRotation(), false)) });
+        else if (look) out.push({ p: this.paletteIndex(look.state), matrix: framedItemMatrix(frame, e.getRotation(), true) });
+        if (look) still++;
       } else if (e instanceof PrimedTnt) {
         add(Math.floor(e.fuse / 5) % 2 === 0 ? flash : tnt, ex - 0.5, ey, ez - 0.5);
       } else if (e.isA('AbstractMinecart')) {
@@ -337,7 +377,7 @@ export class SimBridge {
         if (state) out.push({ p: this.paletteIndex(state), matrix: minecartContentsMatrix(wx, wy, wz, yaw, e.getDisplayOffset()) });
       }
     }
-    this.movingCount = out.length;
+    this.movingCount = out.length - still;
     if (out.length || this._hadMoving) this.renderer.setDynamicBlocks(out);
     this._hadMoving = out.length > 0;
   }
@@ -356,8 +396,10 @@ export class SimBridge {
       this.renderer.invalidateBlocks(positions);
       this._daylight = this.hasDaylightDetector();
     }
+    const hadEntities = this._hadMoving;
     this.updateMovingBlocks();
-    if (changes.length || this.movingCount) this.redraw();
+    // entities drawn before or now (e.g. a frame just got its item or broke) need a redraw too
+    if (changes.length || this.movingCount || this._hadMoving || hadEntities) this.redraw();
     this.status();
     return changes.length;
   }

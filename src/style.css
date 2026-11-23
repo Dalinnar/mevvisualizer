@@ -1409,6 +1409,25 @@ button:disabled {
 /* ── Container (inventory) dialog for the redstone simulation ── */
 .inv-slot.locked { background: repeating-linear-gradient(45deg, var(--bg-tertiary, #2a2a2a) 0 4px, transparent 4px 8px); opacity: .75; }
 .inv-dialog { width: min(600px, calc(100vw - 32px)); }
+.lectern-dialog { width: min(360px, calc(100vw - 32px)); }
+.lectern-body { display: flex; flex-direction: column; gap: 12px; padding: 14px 20px; }
+.lectern-pages { display: flex; align-items: center; gap: 8px; }
+.lectern-dialog input {
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 5px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.lectern-dialog input:focus { outline: none; border-color: var(--border-focus); }
+.lectern-pages input { width: 64px; }
+.lectern-pages #lec-count { flex: 1; color: var(--text-secondary); font-size: 13px; }
+.lectern-signal { font-size: 13px; color: var(--text-secondary); }
+.lectern-signal strong { color: var(--text-primary); }
+.lectern-book { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.lectern-book input { width: 56px; }
 .inv-slots {
   display: grid;
   grid-template-columns: repeat(var(--cols, 9), 44px);
@@ -1473,16 +1492,19 @@ button:disabled {
 .inv-chosen-name { flex: 1; min-width: 0; color: var(--text-secondary); }
 .inv-chosen input { width: 70px; }
 .inv-actions { justify-content: flex-end; }
-/* Docked, non-modal: the 3D view and the simulation panel stay usable. */
-.inv-dialog[open] {
+/* Floating and centred, non-modal: the 3D view and the simulation panel stay usable. */
+.inv-dialog[open],
+.lectern-dialog[open] {
   position: fixed;
-  inset: 16px 16px auto auto;
-  margin: 0;
-  z-index: 50;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  z-index: 1000; /* over the side panel (998) when centred over it */
   max-height: calc(100vh - 32px);
 }
 @media (max-width: 700px) {
-  .inv-dialog[open] { inset: auto 8px 8px 8px; width: auto; max-height: 70vh; }
+  .inv-dialog[open],
+  .lectern-dialog[open] { inset: auto 8px 8px 8px; margin: 0; width: auto; max-height: 70vh; }
 }
 
 /* ── Simulation hotbar ── */
