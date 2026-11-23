@@ -52,6 +52,8 @@ const blocks = dump.blocks.map(b => {
     defaultState: b.defaultState,
     properties: b.properties, // [[name, ...values]] in vanilla order
     ...(Object.keys(fields).length ? { fields } : {}),
+    // [explosionResistance, friction, speedFactor, jumpFactor, bounceRestitution]
+    ...(b.physics ? { physics: b.physics } : {}),
   };
 });
 
@@ -173,7 +175,7 @@ function itemTag(name) {
   return set;
 }
 const itemsOf = ref => (Array.isArray(ref) ? ref : [ref]).flatMap(r => (r.startsWith('#') ? [...itemTag(r)] : [r]));
-const ENGINE_ITEM_TAGS = ['furnace_fuel_bottom_takeable', 'brewing_potion_inputs'];
+const ENGINE_ITEM_TAGS = ['furnace_fuel_bottom_takeable', 'brewing_potion_inputs', 'furnace_minecart_fuel'];
 const reagents = new Set(), potionInputs = new Set();
 if (dataDir) {
   for (const f of readdirSync(join(dataDir, 'recipe', 'brewing'))) {
@@ -249,6 +251,10 @@ const out = {
   hardness: dump.states.hardness,
   lightEmission: dump.states.lightEmission,
   instrument: dump.states.instrument,
+  // collision shape per state: index into shapes; each shape is a flat list of boxes
+  // [minX, minY, minZ, maxX, maxY, maxZ, ...] (VoxelShape.toAabbs, empty CollisionContext)
+  collision: dump.states.collision,
+  shapes: dump.states.shapes,
 };
 
 const target = resolve(here, '../../src/eng/data/blocks.json');

@@ -72,6 +72,9 @@ export class Registry {
     this.lightEmission = Uint8Array.from(data.lightEmission);
     this.instruments = data.instruments || [];
     this.instrument = Uint8Array.from(data.instrument || []);
+    /** collision shape index per state; shapes[i] = flat boxes [minX,minY,minZ,maxX,maxY,maxZ,...] */
+    this.collision = Uint16Array.from(data.collision || []);
+    this.shapes = (data.shapes || [[]]).map(a => Float64Array.from(a));
     this.stateCount = this.flags.length;
     this.stateToBlock = new Uint16Array(this.stateCount);
     /** @type {any[]} */
@@ -97,6 +100,8 @@ export class Registry {
         properties: props,
         propByName: new Map(props.map(p => [p.name, p])),
         fields: def.fields || {},
+        /** [explosionResistance, friction, speedFactor, jumpFactor, bounceRestitution] */
+        physics: def.physics || null,
       };
       this.stateToBlock.fill(id, def.firstState, def.firstState + def.stateCount);
       const block = makeBlock(info, this);
@@ -241,6 +246,16 @@ export class Registry {
   }
   getPistonPushReaction(state) { return this.pushReactions[this.pushReaction[state]]; }
   getDestroySpeed(state) { return this.hardness[state]; }
+
+  /** Collision boxes of a state (block-local, flat Float64Array of 6 numbers per box). */
+  getCollisionBoxes(state) { return this.shapes[this.collision[state]] ?? this.shapes[0]; }
+
+  // Block properties (BlockBehaviour.Properties): [explosionResistance, friction, speedFactor, jumpFactor, bounceRestitution]
+  getExplosionResistance(state) { return this.blockOf(state).physics?.[0] ?? 0; }
+  getFriction(state) { return this.blockOf(state).physics?.[1] ?? 0.6; }
+  getSpeedFactor(state) { return this.blockOf(state).physics?.[2] ?? 1; }
+  getJumpFactor(state) { return this.blockOf(state).physics?.[3] ?? 1; }
+  getBounceRestitution(state) { return this.blockOf(state).physics?.[4] ?? 0; }
   /** BlockState.instrument(): the note block instrument this block gives. */
   getInstrument(state) { return this.instruments[this.instrument[state]] ?? 'harp'; }
 }
