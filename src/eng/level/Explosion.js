@@ -93,7 +93,7 @@ export function getSeenPercent(level, center, entity) {
         const x = bb.minX + xx * (bb.maxX - bb.minX);
         const y = bb.minY + yy * (bb.maxY - bb.minY);
         const z = bb.minZ + zz * (bb.maxZ - bb.minZ);
-        if (!clipHits(level, { x: x + xOffset, y, z: z + zOffset }, to)) hits++;
+        if (!clipHits(level, { x: x + xOffset, y, z: z + zOffset }, to, entity)) hits++;
         count++;
       }
     }

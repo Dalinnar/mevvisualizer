@@ -11,7 +11,7 @@ const DEFAULT_HOTBAR = [
 const DEFAULT_MAIN = [
   'redstone_block', 'redstone_lamp', 'hopper', 'chest', 'barrel', 'dropper', 'dispenser', 'note_block', 'target',
   'slime_block', 'honey_block', 'obsidian', 'stone', 'smooth_stone', 'white_concrete', 'glass', 'oak_button', 'shulker_box',
-  'rail', 'powered_rail', 'detector_rail', 'activator_rail', 'composter', 'tnt',
+  'rail', 'powered_rail', 'detector_rail', 'activator_rail', 'composter', 'tnt', 'scaffolding',
   'oak_door', 'oak_trapdoor', 'oak_fence_gate',
 ];
 

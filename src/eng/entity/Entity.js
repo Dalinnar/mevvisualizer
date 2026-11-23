@@ -228,7 +228,7 @@ export class Entity {
   /** Entity.collide (no step-up: maxUpStep is 0 for the entities we have). */
   collide(movement) {
     if (movement[0] === 0 && movement[1] === 0 && movement[2] === 0) return movement.slice();
-    return collideBoundingBox(this.level, movement, this.box);
+    return collideBoundingBox(this.level, movement, this.box, this);
   }
 
   setOnGroundWithMovement(onGround, horizontalCollision, movement) {
@@ -241,11 +241,11 @@ export class Entity {
     if (onGround) {
       const b = this.box;
       const testArea = new AABB(b.minX, b.minY - 1e-6, b.minZ, b.maxX, b.minY, b.maxZ);
-      let supportingBlock = findSupportingBlock(this.level, this.position, testArea);
+      let supportingBlock = findSupportingBlock(this.level, this.position, testArea, this);
       if (supportingBlock !== null || this.onGroundNoBlocks) {
         this.mainSupportingBlockPos = supportingBlock;
       } else if (movement) {
-        supportingBlock = findSupportingBlock(this.level, this.position, testArea.move(-movement[0], 0, -movement[2]));
+        supportingBlock = findSupportingBlock(this.level, this.position, testArea.move(-movement[0], 0, -movement[2]), this);
         this.mainSupportingBlockPos = supportingBlock;
       }
       this.onGroundNoBlocks = supportingBlock === null;

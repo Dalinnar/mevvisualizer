@@ -168,11 +168,20 @@ export function collisionShapeOf(registry, state) {
   return (table[i] ??= new GridShape(registry.shapes[i]));
 }
 
-/** The collision shape at a position: moving blocks (B36) ask their block entity. */
-export function collisionShapeAt(level, x, y, z, state) {
+/**
+ * The collision shape at a position: moving blocks (B36) ask their block
+ * entity; with an `entity` (its CollisionContext), blocks whose shape depends
+ * on who asks (scaffolding) use getEntityCollisionShape. Without one it is the
+ * empty context, which the dumped shapes already are.
+ */
+export function collisionShapeAt(level, x, y, z, state, entity = null) {
   if (level.MOVING_PISTON.is(state)) {
     const be = level.blockEntityAt?.(x, y, z);
     if (be?.getCollisionShape) return be.getCollisionShape(level);
+  }
+  if (entity) {
+    const block = level.blockOf(state);
+    if (block.getEntityCollisionShape) return block.getEntityCollisionShape(state, level, x, y, z, entity);
   }
   return collisionShapeOf(level.registry, state);
 }

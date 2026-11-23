@@ -16,7 +16,9 @@ import { Level } from './level/Level.js';
 import { BlockPos } from './core/BlockPos.js';
 import { Block, UPDATE_ALL, UPDATE_IMMEDIATE } from './blocks/Block.js';
 import { ItemStack } from './item/ItemStack.js';
-import { placementCandidates } from './placement.js';
+import { placementCandidates, horizontalDirection } from './placement.js';
+import { ScaffoldingBlock, STABILITY_MAX_DISTANCE } from './blocks/ScaffoldingBlock.js';
+import { UP } from './core/Direction.js';
 import { MINECART_TYPES } from './entity/Minecarts.js';
 import { AABB } from './phys/AABB.js';
 
@@ -119,6 +121,7 @@ export class Engine {
     if (clickedBlock.useItemOn?.(new ItemStack(item, 1), clicked, level, pos)) return { x, y, z, used: true };
     const block = item.block;
     if (!block) return null;
+    if (block.isA('ScaffoldingBlock')) return this.placeScaffolding(block, pos, face, look);
     const replacing = R.canBeReplaced(clicked) && !R.isAir(clicked);
     if (!replacing) pos = pos.relative(face);
     const target = level.getBlockState(pos);
@@ -132,6 +135,43 @@ export class Engine {
       return null;
     }
     return null;
+  }
+
+  /**
+   * ScaffoldingBlockItem.updatePlacementContext:
+   * clicking scaffolding replaces nothing; the new one goes on top of the
+   * column, or (clicking the top face) up to 7 blocks out in the direction
+   * the player faces, past the scaffolding already there. Elsewhere it needs a
+   * distance below 7 where it goes. It does not need to survive (mustSurvive
+   * is false): one placed at distance 7 falls on its first tick.
+   */
+  placeScaffolding(block, pos, face, look) {
+    const R = this.registry, level = this.level;
+    const clicked = level.getBlockState(pos);
+    let target = null;
+    if (!block.is(clicked)) {
+      if (!(R.canBeReplaced(clicked) && !R.isAir(clicked))) pos = pos.relative(face);
+      if (!R.canBeReplaced(level.getBlockState(pos)) || !level.isInValidBounds(pos)) return null;
+      if (ScaffoldingBlock.getDistance(level, pos) === STABILITY_MAX_DISTANCE) return null;
+      target = pos;
+    } else {
+      // up, or the way the player faces when clicking the top face (the player is not sneaking)
+      const direction = face === UP ? horizontalDirection(look ?? [0, 0, 1]) : UP;
+      let horizontalDistance = 0;
+      let p = pos.relative(direction);
+      while (horizontalDistance < 7) {
+        if (!level.isInValidBounds(p)) break;
+        const s = level.getBlockState(p);
+        if (!block.is(s)) {
+          if (R.canBeReplaced(s)) target = p;
+          break;
+        }
+        p = p.relative(direction);
+        if (direction.isHorizontal()) horizontalDistance++;
+      }
+      if (!target) return null;
+    }
+    return this.place(target.x, target.y, target.z, block.defaultBlockState()) ? { x: target.x, y: target.y, z: target.z } : null;
   }
 
   /** The item a block drops/picks as (pick block), or null. */
