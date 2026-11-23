@@ -11,6 +11,7 @@ import { PistonMovingBlockEntity } from '../blockentity/PistonMovingBlockEntity.
 import { DOWN } from '../core/Direction.js';
 import { PrimedTnt } from '../entity/PrimedTnt.js';
 import { MINECART_TYPES } from '../entity/Minecarts.js';
+import { FallingBlockEntity } from '../entity/FallingBlockEntity.js';
 
 /** deepslate NBT tag -> plain JS value (duck-typed, so the engine doesn't depend on deepslate). */
 export function nbtToPlain(tag) {
@@ -132,6 +133,7 @@ export function loadRegionExtras(engine, regionNbt, origin) {
     let entity = null;
     if (id === 'minecraft:tnt') entity = new PrimedTnt(level, x, y, z, { random: false });
     else if (MINECART_TYPES[id]) entity = new MINECART_TYPES[id](level, x, y, z);
+    else if (id === 'minecraft:falling_block') entity = new FallingBlockEntity(level, x, y, z, level.registry.block('sand').defaultBlockState());
     if (!entity) continue;
     entity.load(en);
     level.addFreshEntity(entity);

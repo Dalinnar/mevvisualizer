@@ -23,6 +23,7 @@ import { CrafterBlock, AbstractFurnaceBlock, BrewingStandBlock } from './Worksta
 import { LeavesBlock } from './LeavesBlock.js';
 import { TntBlock, SlimeBlock } from './TntBlock.js';
 import { WallBlock, FenceBlock, IronBarsBlock } from './ConnectingBlocks.js';
+import { FallingBlock, ConcretePowderBlock, AnvilBlock, DragonEggBlock } from './FallingBlocks.js';
 import { BaseCoralPlantTypeBlock, BaseCoralWallFanBlock, CoralPlantBlock, CoralFanBlock, CoralWallFanBlock } from './CoralBlocks.js';
 
 export const BLOCK_CLASSES = {
@@ -91,6 +92,10 @@ export const BLOCK_CLASSES = {
   WallBlock,
   FenceBlock,
   IronBarsBlock,
+  FallingBlock,
+  ConcretePowderBlock,
+  AnvilBlock,
+  DragonEggBlock,
 };
 
 /** Registry factory: builds the block object for one definition. */

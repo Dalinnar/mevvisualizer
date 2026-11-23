@@ -93,7 +93,9 @@ export function placementCandidates(registry, block, ctx) {
   }
 
   let s = def;
-  if (block.isA('DoorBlock') || block.isA('FenceGateBlock') || block.isA('DecoratedPotBlock')) {
+  if (block.isA('AnvilBlock')) {
+    s = set(s, 'facing', horizontal.getClockWise()); // AnvilBlock.getStateForPlacement
+  } else if (block.isA('DoorBlock') || block.isA('FenceGateBlock') || block.isA('DecoratedPotBlock')) {
     s = set(s, 'facing', horizontal); // getHorizontalDirection: the way the player looks
   } else if (block.isA('TrapDoorBlock')) {
     const clickY = ctx.click ? ctx.click[1] : 0.5;

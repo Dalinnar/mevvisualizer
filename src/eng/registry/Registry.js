@@ -234,6 +234,7 @@ export class Registry {
   canBeReplaced(state) { return (this.flags[state] & F_REPLACEABLE) !== 0; }
   isSolid(state) { return (this.flags[state] & F_SOLID) !== 0; }
   isCollisionShapeFullBlock(state) { return (this.flags[state] & F_FULL_COLLISION) !== 0; }
+  isLiquid(state) { return (this.flags[state] & F_LIQUID) !== 0; }
   isSolidRender(state) { return (this.flags[state] & F_SOLID_RENDER) !== 0; }
   isRandomlyTicking(state) { return (this.flags[state] & F_RANDOM_TICKING) !== 0; }
   hasFluid(state) { return (this.flags[state] & F_HAS_FLUID) !== 0; }

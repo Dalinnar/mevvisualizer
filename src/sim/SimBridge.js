@@ -278,7 +278,9 @@ export class SimBridge {
     for (const e of level.entities.all()) {
       if (e.removed) continue;
       const ex = e.xo + (e.x - e.xo) * a, ey = e.yo + (e.y - e.yo) * a, ez = e.zo + (e.z - e.zo) * a;
-      if (e instanceof PrimedTnt) {
+      if (e.isA('FallingBlockEntity')) {
+        add(e.blockState, ex - 0.5, ey, ez - 0.5);
+      } else if (e instanceof PrimedTnt) {
         add(Math.floor(e.fuse / 5) % 2 === 0 ? flash : tnt, ex - 0.5, ey, ez - 0.5);
       } else if (e.isA('AbstractMinecart')) {
         const block = e.getDisplayBlock();
