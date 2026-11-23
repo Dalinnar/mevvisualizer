@@ -413,7 +413,19 @@ export class ChunkMesher {
     const out = this.dynOut ??= { opaque: new FloatOut(), transparent: new FloatOut() };
     out.opaque.reset(); out.transparent.reset();
     const [ox, oy, oz] = this.origin;
-    for (const { p, x, y, z } of blocks) {
+    for (const entry of blocks) {
+      // Prebuilt mesh in world coordinates (entity models, see sim/EntityModels.js).
+      if (entry.mesh) {
+        const n = entry.mesh.length;
+        const o = entry.transparent ? out.transparent : out.opaque;
+        o.reserve(n);
+        const dst = o.data, base = o.length;
+        dst.set(entry.mesh, base);
+        for (let v = 0; v < n; v += FPV) { dst[base + v] -= ox; dst[base + v + 1] -= oy; dst[base + v + 2] -= oz; }
+        o.length = base + n;
+        continue;
+      }
+      const { p, x, y, z, matrix: m } = entry;
       if (!p || !this.info[p]) continue;
       const t = this.getTemplate(p, 0);
       if (!t.quads) continue;
@@ -423,9 +435,25 @@ export class ChunkMesher {
       const dst = o.data;
       const base = o.length;
       dst.set(t.data, base);
-      const lx = x - ox, ly = y - oy, lz = z - oz;
-      for (let v = 0; v < n; v += FPV) {
-        dst[base + v] += lx; dst[base + v + 1] += ly; dst[base + v + 2] += lz;
+      if (m) {
+        // Block template (0..1 block space) through an affine matrix that already
+        // includes the world position (e.g. the block inside a minecart).
+        for (let v = 0; v < n; v += FPV) {
+          const i = base + v;
+          const bx = dst[i], by = dst[i + 1], bz = dst[i + 2];
+          dst[i] = m[0] * bx + m[1] * by + m[2] * bz + m[3] - ox;
+          dst[i + 1] = m[4] * bx + m[5] * by + m[6] * bz + m[7] - oy;
+          dst[i + 2] = m[8] * bx + m[9] * by + m[10] * bz + m[11] - oz;
+          const nx = dst[i + 12], ny = dst[i + 13], nz = dst[i + 14];
+          dst[i + 12] = m[0] * nx + m[1] * ny + m[2] * nz;
+          dst[i + 13] = m[4] * nx + m[5] * ny + m[6] * nz;
+          dst[i + 14] = m[8] * nx + m[9] * ny + m[10] * nz;
+        }
+      } else {
+        const lx = x - ox, ly = y - oy, lz = z - oz;
+        for (let v = 0; v < n; v += FPV) {
+          dst[base + v] += lx; dst[base + v + 1] += ly; dst[base + v + 2] += lz;
+        }
       }
       o.length = base + n;
     }

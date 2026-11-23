@@ -78,6 +78,17 @@ var {
   upperPowerOfTwo
 } = deepslate;
 var MCMETA = "https://raw.githubusercontent.com/misode/mcmeta/";
+var ENTITY_ASSETS = "https://raw.githubusercontent.com/PrismarineJS/minecraft-assets/master/data/26.1/entity/";
+var ENTITY_TEXTURES = { minecart: "minecart/minecart.png" };
+function loadImageOrNull(src) {
+  return new Promise((res) => {
+    const img = new Image();
+    img.crossOrigin = "Anonymous";
+    img.onload = () => res(img);
+    img.onerror = () => res(null);
+    img.src = src;
+  });
+}
 var blocklistUrl;
 try {
   blocklistUrl = new URL("./blocklist.json", import.meta.url).toString();
@@ -134,6 +145,7 @@ var ResourceLoader = class {
       onProgress?.({ stage: "Fetching UV map...", percent: 40 });
       const uvMap = await fetch(`${MCMETA}atlas/all/data.min.json`).then((r) => r.json());
       onProgress?.({ stage: "Loading texture atlas...", percent: 55 });
+      const entityImages = Promise.all(Object.entries(ENTITY_TEXTURES).map(async ([name, path]) => [name, await loadImageOrNull(ENTITY_ASSETS + path)]));
       const atlas = await new Promise((res) => {
         const img = new Image();
         img.onload = () => res(img);
@@ -161,11 +173,22 @@ var ResourceLoader = class {
       Object.values(this.blockModels).forEach((m) => m.flatten({ getBlockModel: (id) => this.blockModels[id] }));
       onProgress?.({ stage: "Building texture atlas...", percent: 85 });
       const atlasCanvas = document.createElement("canvas");
-      const size = upperPowerOfTwo(Math.max(atlas.width, atlas.height));
+      const entities = (await entityImages).filter(([, img]) => img);
+      const entityHeight = entities.reduce((h, [, img]) => Math.max(h, img.height), 0);
+      const entityWidth = entities.reduce((w, [, img]) => w + img.width, 0);
+      let size = upperPowerOfTwo(Math.max(atlas.width, atlas.height));
+      if (entities.length && (atlas.height + entityHeight > size || entityWidth > size)) size *= 2;
       atlasCanvas.width = size;
       atlasCanvas.height = size;
       const ctx = atlasCanvas.getContext("2d");
       ctx.drawImage(atlas, 0, 0);
+      this.entityTextures = {};
+      let ex = 0;
+      for (const [name, img] of entities) {
+        ctx.drawImage(img, ex, atlas.height);
+        this.entityTextures[name] = { x: ex, y: atlas.height, width: img.width, height: img.height, atlasSize: size };
+        ex += img.width;
+      }
       const atlasData = ctx.getImageData(0, 0, size, size);
       const idMap = {};
       Object.keys(uvMap).forEach((id) => {
@@ -202,6 +225,8 @@ var ResourceLoader = class {
       getTextureUV: (id) => this.textureAtlas.getTextureUV(id),
       getTextureAtlas: () => this.textureAtlas.getTextureAtlas(),
       getPixelSize: () => this.textureAtlas.getPixelSize(),
+      /** { x, y, width, height, atlasSize } of an entity texture in the atlas, or undefined */
+      getEntityTexture: (name) => this.entityTextures?.[name],
       getBlockFlags: (name) => this.getBlockFlags(name),
       getBlockProperties: () => null,
       getDefaultBlockProperties: () => null
@@ -867,7 +892,22 @@ var ChunkMesher = class {
     out.opaque.reset();
     out.transparent.reset();
     const [ox, oy, oz] = this.origin;
-    for (const { p, x, y, z } of blocks) {
+    for (const entry of blocks) {
+      if (entry.mesh) {
+        const n2 = entry.mesh.length;
+        const o2 = entry.transparent ? out.transparent : out.opaque;
+        o2.reserve(n2);
+        const dst2 = o2.data, base2 = o2.length;
+        dst2.set(entry.mesh, base2);
+        for (let v = 0; v < n2; v += FPV) {
+          dst2[base2 + v] -= ox;
+          dst2[base2 + v + 1] -= oy;
+          dst2[base2 + v + 2] -= oz;
+        }
+        o2.length = base2 + n2;
+        continue;
+      }
+      const { p, x, y, z, matrix: m } = entry;
       if (!p || !this.info[p]) continue;
       const t = this.getTemplate(p, 0);
       if (!t.quads) continue;
@@ -877,11 +917,25 @@ var ChunkMesher = class {
       const dst = o.data;
       const base = o.length;
       dst.set(t.data, base);
-      const lx = x - ox, ly = y - oy, lz = z - oz;
-      for (let v = 0; v < n; v += FPV) {
-        dst[base + v] += lx;
-        dst[base + v + 1] += ly;
-        dst[base + v + 2] += lz;
+      if (m) {
+        for (let v = 0; v < n; v += FPV) {
+          const i = base + v;
+          const bx = dst[i], by = dst[i + 1], bz = dst[i + 2];
+          dst[i] = m[0] * bx + m[1] * by + m[2] * bz + m[3] - ox;
+          dst[i + 1] = m[4] * bx + m[5] * by + m[6] * bz + m[7] - oy;
+          dst[i + 2] = m[8] * bx + m[9] * by + m[10] * bz + m[11] - oz;
+          const nx = dst[i + 12], ny = dst[i + 13], nz = dst[i + 14];
+          dst[i + 12] = m[0] * nx + m[1] * ny + m[2] * nz;
+          dst[i + 13] = m[4] * nx + m[5] * ny + m[6] * nz;
+          dst[i + 14] = m[8] * nx + m[9] * ny + m[10] * nz;
+        }
+      } else {
+        const lx = x - ox, ly = y - oy, lz = z - oz;
+        for (let v = 0; v < n; v += FPV) {
+          dst[base + v] += lx;
+          dst[base + v + 1] += ly;
+          dst[base + v + 2] += lz;
+        }
       }
       o.length = base + n;
     }

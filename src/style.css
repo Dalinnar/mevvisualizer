@@ -1431,6 +1431,13 @@ button:disabled {
 }
 .inv-slot:hover { border-color: var(--border-focus); }
 .inv-slot.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.inv-slot[draggable="true"] { cursor: grab; }
+.inv-slot.drag-over { border-color: var(--accent); background: var(--accent-glow, rgba(255,255,255,.08)); }
+.inv-picker.drag-over { outline: 2px dashed var(--danger, #d55); outline-offset: -6px; }
+.inv-player { border-bottom: 1px solid var(--border); }
+.inv-player[hidden] { display: none; }
+.inv-player .inv-slots { border-bottom: 0; padding-top: 4px; }
+.inv-section-title { padding: 10px 20px 0; font-size: 12px; color: var(--text-secondary); }
 .inv-count {
   position: absolute;
   right: 3px;

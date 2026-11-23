@@ -1798,6 +1798,7 @@ async function init() {
       case 'randomTicksDone': return 'random ticks done';
       case 'blockEvent': return `block event${name}${at} (${s.b0}, ${s.b1})`;
       case 'blockEventsDone': return 'block events done';
+      case 'entitiesDone': return 'entities done';
       case 'blockEntitiesDone': return 'block entities done';
       case 'end': return `tick ${s.time} finished`;
       default: return s.phase;
@@ -1807,7 +1808,7 @@ async function init() {
   function renderSimStatus(st) {
     simEls.play.textContent = st.playing ? '⏸ Pause' : '▶ Play';
     simEls.play.classList.toggle('active', st.playing);
-    simEls.status.textContent = `Game tick ${st.gameTime}${st.midTick ? ' (mid-tick)' : ''} · ${st.pendingTicks} scheduled`;
+    simEls.status.textContent = `Game tick ${st.gameTime}${st.midTick ? ' (mid-tick)' : ''} · ${st.pendingTicks} scheduled${st.entities ? ` · ${st.entities} entities` : ''}`;
     simEls.lastStep.textContent = describeStep(st.lastStep);
     simEls.daylight.hidden = !st.hasDaylight;
     if (st.hasDaylight) {
@@ -1846,8 +1847,8 @@ async function init() {
       }
       document.getElementById('sim-hotbar').hidden = false;
       renderHotbar();
-      const { blockEntities, ticks, unknown } = simBridge.loadInfo;
-      const parts = [`Loaded ${blockEntities} block entities, ${ticks} pending ticks.`];
+      const { blockEntities, ticks, entities, unknown } = simBridge.loadInfo;
+      const parts = [`Loaded ${blockEntities} block entities, ${ticks} pending ticks${entities ? `, ${entities} entities` : ''}.`];
       if (unknown.length) parts.push(`Unknown blocks (treated as air): ${unknown.map(([n]) => n.replace('minecraft:', '')).join(', ')}`);
       simEls.loadInfo.textContent = parts.join(' ');
       simBridge.status();
@@ -1884,7 +1885,7 @@ async function init() {
       clear: () => simBridge?.clearContainer(x, y, z),
       toggleSlot: i => simBridge?.toggleContainerSlot(x, y, z, i),
       label: `${x} ${y} ${z}`,
-    }, itemCatalog, simBridge.engine.itemList());
+    }, itemCatalog, simBridge.engine.itemList(), playerInventory);
   }
 
   function openInventory() {

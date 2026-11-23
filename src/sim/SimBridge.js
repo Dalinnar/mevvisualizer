@@ -8,6 +8,8 @@ import { Engine } from '../eng/Engine.js';
 import { loadFromStructureBuilder, loadRegionExtras } from '../eng/io/litematic.js';
 import { PistonMovingBlockEntity } from '../eng/blockentity/PistonMovingBlockEntity.js';
 import { DaylightDetectorBlockEntity } from '../eng/blocks/MiscRedstoneBlocks.js';
+import { PrimedTnt } from '../eng/entity/PrimedTnt.js';
+import { minecartMesh, minecartContentsMatrix } from './EntityModels.js';
 
 const num = tag => Number(tag?.value ?? tag);
 
@@ -43,7 +45,7 @@ export class SimBridge {
     // placement origin). Dust update order depends on absolute coordinates.
     const [ox, oy, oz] = offset;
     loadFromStructureBuilder(engine, builder, offset);
-    let blockEntities = 0, ticks = 0;
+    let blockEntities = 0, ticks = 0, entities = 0;
     if (regions) {
       for (const name of regions.keys()) {
         const region = regions.get(name);
@@ -52,6 +54,7 @@ export class SimBridge {
           const r = loadRegionExtras(engine, region, [rx + ox, ry + oy, rz + oz]);
           blockEntities += r.blockEntities;
           ticks += r.ticks;
+          entities += r.entities ?? 0;
         } catch (e) {
           console.warn(`[sim] could not read tile entities / ticks of region ${name}`, e);
         }
@@ -67,7 +70,7 @@ export class SimBridge {
     }
     if (b36.length) renderer.invalidateBlocks(b36);
     bridge.updateMovingBlocks();
-    bridge.loadInfo = { blockEntities, ticks, unknown: [...engine.unknownBlocks.entries()] };
+    bridge.loadInfo = { blockEntities, ticks, entities, unknown: [...engine.unknownBlocks.entries()] };
     bridge._daylight = bridge.hasDaylightDetector();
     return bridge;
   }
@@ -267,6 +270,34 @@ export class SimBridge {
         add(moved, x + dx, y + dy, z + dz);
       }
     }
+    // Entities. Primed TNT: a TNT block, white every other 5 ticks (the fuse flash).
+    // Minecarts: their block (chest, hopper, TNT, furnace) or a thin plate for an empty cart.
+    const tnt = this.engine.state('tnt'), flash = this.engine.state('white_concrete');
+    const cartFloor = this.engine.state('iron_trapdoor[half=bottom,open=false,facing=north]');
+    const display = new Map();
+    for (const e of level.entities.all()) {
+      if (e.removed) continue;
+      const ex = e.xo + (e.x - e.xo) * a, ey = e.yo + (e.y - e.yo) * a, ez = e.zo + (e.z - e.zo) * a;
+      if (e instanceof PrimedTnt) {
+        add(Math.floor(e.fuse / 5) % 2 === 0 ? flash : tnt, ex - 0.5, ey, ez - 0.5);
+      } else if (e.isA('AbstractMinecart')) {
+        const block = e.getDisplayBlock();
+        let state = null;
+        if (block) {
+          if (!display.has(block)) display.set(block, this.engine.state(block));
+          state = display.get(block);
+          if (e.isPrimed?.() && Math.floor(e.fuse / 5) % 2 === 0) state = flash;
+        }
+        const tex = this.renderer.mesher?.resources?.getEntityTexture?.('minecart');
+        if (!tex) { add(state ?? cartFloor, ex - 0.5, ey, ez - 0.5); continue; } // texture not loaded: stand-in
+        if (ey + 0.5 < view.lo || ey - 0.5 > view.hi) continue;
+        // yaw interpolated the short way round, like the renderer's rotLerp
+        const yaw = e.yRotO + (((e.yRot - e.yRotO) % 360 + 540) % 360 - 180) * a;
+        const wx = ex - ox, wy = ey - oy, wz = ez - oz;
+        out.push({ mesh: minecartMesh(tex, wx, wy, wz, yaw) });
+        if (state) out.push({ p: this.paletteIndex(state), matrix: minecartContentsMatrix(wx, wy, wz, yaw, e.getDisplayOffset()) });
+      }
+    }
     this.movingCount = out.length;
     if (out.length || this._hadMoving) this.renderer.setDynamicBlocks(out);
     this._hadMoving = out.length > 0;
@@ -301,6 +332,7 @@ export class SimBridge {
       lastStep: this.lastStep,
       pendingTicks: this.engine.level.blockTicks.count(),
       dayTime: this.engine.level.dayTime,
+      entities: this.engine.level.entities.size,
       daylightCycle: this.engine.level.daylightCycle,
       hasDaylight: !!this._daylight,
     });

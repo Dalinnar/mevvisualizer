@@ -7,6 +7,21 @@ const {
 } = deepslate;
 
 const MCMETA = 'https://raw.githubusercontent.com/misode/mcmeta/';
+// Entity textures are not in the block atlas: they come from PrismarineJS
+// minecraft-assets and are pasted into a free corner of the atlas.
+const ENTITY_ASSETS = 'https://raw.githubusercontent.com/PrismarineJS/minecraft-assets/master/data/26.1/entity/';
+const ENTITY_TEXTURES = { minecart: 'minecart/minecart.png' };
+
+/** Loads an image, resolving null on failure (entity textures are optional). */
+function loadImageOrNull(src) {
+  return new Promise(res => {
+    const img = new Image();
+    img.crossOrigin = 'Anonymous';
+    img.onload = () => res(img);
+    img.onerror = () => res(null);
+    img.src = src;
+  });
+}
 // Resolved against *this module's* own URL, not the host page's URL — so
 // this keeps working when resources.js is loaded from a CDN (e.g. embedded
 // on someone else's site) rather than served alongside its own index.html,
@@ -89,6 +104,7 @@ export class ResourceLoader {
       const uvMap = await fetch(`${MCMETA}atlas/all/data.min.json`).then(r => r.json());
 
       onProgress?.({ stage: 'Loading texture atlas...', percent: 55 });
+      const entityImages = Promise.all(Object.entries(ENTITY_TEXTURES).map(async ([name, path]) => [name, await loadImageOrNull(ENTITY_ASSETS + path)]));
       const atlas = await new Promise(res => {
         const img = new Image();
         img.onload = () => res(img);
@@ -120,11 +136,24 @@ export class ResourceLoader {
 
       onProgress?.({ stage: 'Building texture atlas...', percent: 85 });
       const atlasCanvas = document.createElement('canvas');
-      const size = upperPowerOfTwo(Math.max(atlas.width, atlas.height));
+      const entities = (await entityImages).filter(([, img]) => img);
+      const entityHeight = entities.reduce((h, [, img]) => Math.max(h, img.height), 0);
+      const entityWidth = entities.reduce((w, [, img]) => w + img.width, 0);
+      let size = upperPowerOfTwo(Math.max(atlas.width, atlas.height));
+      // Entity textures go in one row under the block atlas (grow it if there is no room).
+      if (entities.length && (atlas.height + entityHeight > size || entityWidth > size)) size *= 2;
       atlasCanvas.width = size;
       atlasCanvas.height = size;
       const ctx = atlasCanvas.getContext('2d');
       ctx.drawImage(atlas, 0, 0);
+      this.entityTextures = {};
+      let ex = 0;
+      for (const [name, img] of entities) {
+        ctx.drawImage(img, ex, atlas.height);
+        // pixel rect in the atlas + the atlas size, for building entity UVs
+        this.entityTextures[name] = { x: ex, y: atlas.height, width: img.width, height: img.height, atlasSize: size };
+        ex += img.width;
+      }
       const atlasData = ctx.getImageData(0, 0, size, size);
 
       const idMap = {};
@@ -169,6 +198,8 @@ export class ResourceLoader {
       getTextureUV: id => this.textureAtlas.getTextureUV(id),
       getTextureAtlas: () => this.textureAtlas.getTextureAtlas(),
       getPixelSize: () => this.textureAtlas.getPixelSize(),
+      /** { x, y, width, height, atlasSize } of an entity texture in the atlas, or undefined */
+      getEntityTexture: name => this.entityTextures?.[name],
       getBlockFlags: name => this.getBlockFlags(name),
       getBlockProperties: () => null,
       getDefaultBlockProperties: () => null
