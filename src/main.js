@@ -1941,7 +1941,7 @@ async function init() {
     const item = playerInventory?.selectedItem;
     const sneaking = e.shiftKey && !!item;
     if (!sneaking && simBridge.isContainer(...hit)) { openContainerDialog(hit); return; }
-    if (item) simBridge.placeItem(...hit, face, item, pick.dir, pick.at, { sneaking });
+    if (item) simBridge.placeItem(...hit, face, item, pick.dir, pick.at, { sneaking, components: playerInventory.slots[playerInventory.active]?.components ?? null });
     else if (simBridge.isUsable(...hit)) simBridge.use(...hit, pick.dir, face, pick.at);
   });
   canvas.addEventListener('mousedown', e => { if (simBridge && e.button === 1) e.preventDefault(); }); // no autoscroll
@@ -1960,7 +1960,7 @@ async function init() {
     const pick = pickBlockAt(canvas, clientX, clientY, viewMatrix, getActiveProjMatrix(),
       currentBuilder, currentRenderer.mesher.origin, view.lo, view.hi);
     if (!pick) return false;
-    simBridge.destroy(...pick.hit);
+    simBridge.destroy(...pick.hit, stack => playerInventory?.add(stack) ?? stack.count);
     return true;
   }
 

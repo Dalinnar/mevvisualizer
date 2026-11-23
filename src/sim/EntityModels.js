@@ -75,6 +75,52 @@ export function minecartContentsMatrix(x, y, z, yRot, displayOffset) {
 }
 
 /**
+ * ChestModel.createDoubleBodyLeftLayer / RightLayer: one half of a double
+ * chest, 15 px wide, meeting its partner at the seam, with half the lock.
+ * In model space the chest faces south (+z); ChestRenderer turns it by
+ * -facing.toYRot() around the block centre. Returns template vertices in
+ * block space (0..1). `uv` = [u0, v0, u1, v1] of the 64x64 double chest
+ * texture (entity/chest/<name>_left or _right) in the atlas.
+ */
+export function doubleChestHalfData(uv, type, facing) {
+  const atlasSize = 64 / (uv[2] - uv[0]); // texels -> atlas units (square texture, square atlas)
+  const tex = { x: uv[0] * atlasSize, y: uv[1] * atlasSize, atlasSize };
+  const yRot = { south: 0, west: 90, north: 180, east: 270 }[facing] ?? 0;
+  const m = mat.chain(mat.translate(0.5, 0.5, 0.5), mat.rotY(-yRot * DEG), mat.translate(-0.5, -0.5, -0.5), mat.scale(1 / 16));
+  const left = type === 'left';
+  const x0 = left ? 0 : 1, lockX = left ? 0 : 15;
+  const out = [];
+  addCube(out, m, tex, 0, 19, [x0, 0, 1, 15, 10, 14]); // bottom
+  addCube(out, m, tex, 0, 0, [x0, 9, 1, 15, 5, 14]); // lid (offset 0, 9, 1)
+  addCube(out, m, tex, 0, 0, [lockX, 7, 15, 1, 4, 1]); // lock (offset 0, 9, 1)
+  return new Float32Array(out);
+}
+
+/**
+ * A dropped flat item (item/generated model): a square sprite `size` blocks
+ * wide, standing on (x, y, z) and turned `spin` radians around Y, drawn both
+ * ways. `uv` = [u0, v0, u1, v1] of the texture in the atlas.
+ */
+export function itemSpriteMesh(uv, x, y, z, spin, size = 0.5) {
+  const m = mat.chain(mat.translate(x, y, z), mat.rotY(spin));
+  const h = size / 2;
+  const p = [[h, 0, 0], [-h, 0, 0], [-h, size, 0], [h, size, 0]].map(q => mat.apply(m, ...q));
+  const [u0, v0, u1, v1] = uv;
+  const t = [[u1, v1], [u0, v1], [u0, v0], [u1, v0]];
+  const lim = [Math.min(u0, u1), Math.min(v0, v1), Math.max(u0, u1), Math.max(v0, v1)];
+  const n = normal(p[0], p[1], p[2]);
+  const out = [];
+  quad(out, p, t, lim, n);
+  quad(out, [p[1], p[0], p[3], p[2]], [t[0], t[1], t[2], t[3]], lim, [-n[0], -n[1], -n[2]]);
+  return new Float32Array(out);
+}
+
+/** A dropped block item: the block at 1/4 size standing on (x, y, z), turned `spin` radians. */
+export function itemBlockMatrix(x, y, z, spin) {
+  return mat.chain(mat.translate(x, y, z), mat.rotY(spin), mat.scale(0.25), mat.translate(-0.5, 0, -0.5));
+}
+
+/**
  * ModelPart.Cube: 8 corners and 6 faces with the vanilla box UV layout.
  * Polygon UVs: vertex 0 -> (u1, v0), 1 -> (u0, v0), 2 -> (u0, v1), 3 -> (u1, v1).
  */

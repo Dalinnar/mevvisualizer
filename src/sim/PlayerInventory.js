@@ -28,10 +28,12 @@ export class PlayerInventory {
     }
   }
 
-  stack(id, count) {
+  stack(id, count, components = null) {
     if (!this.maxOf.has(id)) return null;
     const max = this.maxOf.get(id);
-    return { id, count: Math.max(1, Math.min(count ?? max, max)), max };
+    const s = { id, count: Math.max(1, Math.min(count ?? max, max)), max };
+    if (components) s.components = components;
+    return s;
   }
 
   /** Item id in the selected hotbar slot, or null. */
@@ -53,17 +55,20 @@ export class PlayerInventory {
   // ---- slot target for ContainerDialog ----
   view() { return { title: 'Inventory', size: 36, slots: this.slots, layout: 'player', active: this.active }; }
   get label() { return 'creative: placing does not use items up'; }
-  setSlot(i, s) { this.slots[i] = s ? this.stack(s.id, s.count) : null; this.changed(); }
+  setSlot(i, s) { this.slots[i] = s ? this.stack(s.id, s.count, s.components) : null; this.changed(); }
   clear() { this.slots.fill(null); this.changed(); }
   add(s) {
     let left = s.count;
     const max = this.maxOf.get(s.id) ?? 64;
-    // hotbar first, then the main inventory, like picking up items
+    const key = JSON.stringify(s.components ?? null);
+    // hotbar first, then the main inventory, like picking up items; only identical stacks merge
     for (const i of [...Array(9).keys(), ...Array.from({ length: 27 }, (_, k) => k + 9)]) {
       if (left <= 0) break;
       const cur = this.slots[i];
-      if (!cur) { const n = Math.min(left, max); this.slots[i] = this.stack(s.id, n); left -= n; }
-      else if (cur.id === s.id && cur.count < max) { const n = Math.min(left, max - cur.count); cur.count += n; left -= n; }
+      if (!cur) { const n = Math.min(left, max); this.slots[i] = this.stack(s.id, n, s.components); left -= n; }
+      else if (cur.id === s.id && cur.count < max && JSON.stringify(cur.components ?? null) === key) {
+        const n = Math.min(left, max - cur.count); cur.count += n; left -= n;
+      }
     }
     this.changed();
     return left;
@@ -75,7 +80,7 @@ export class PlayerInventory {
   }
 
   save() {
-    try { localStorage.setItem(KEY, JSON.stringify({ slots: this.slots.map(s => s && [s.id, s.count]), active: this.active })); } catch { /* storage unavailable */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ slots: this.slots.map(s => s && (s.components ? [s.id, s.count, s.components] : [s.id, s.count])), active: this.active })); } catch { /* storage unavailable */ }
   }
 
   load() {
@@ -84,7 +89,7 @@ export class PlayerInventory {
       if (!raw) return false;
       const data = JSON.parse(raw);
       if (!Array.isArray(data.slots) || data.slots.length !== 36) return false;
-      this.slots = data.slots.map(s => (s ? this.stack(s[0], s[1]) : null));
+      this.slots = data.slots.map(s => (s ? this.stack(s[0], s[1], s[2] ?? null) : null));
       this.active = Number(data.active) || 0;
       return true;
     } catch {

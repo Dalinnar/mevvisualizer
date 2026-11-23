@@ -1448,6 +1448,8 @@ button:disabled {
   color: #fff;
   text-shadow: 1px 1px 0 #000;
 }
+.inv-durability { position: absolute; left: 4px; right: 4px; bottom: 3px; height: 2px; background: #000; }
+.inv-durability > span { display: block; height: 100%; }
 .inv-picker { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px; overflow: auto; }
 .inv-quick { display: flex; gap: 6px; }
 .inv-quick button { display: flex; align-items: center; gap: 6px; padding: 4px 10px; }

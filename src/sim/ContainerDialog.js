@@ -25,6 +25,13 @@ const QUICK = [
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/** Item durability bar (green to red), like the inventory one, for worn items. */
+function durabilityBar(s) {
+  if (!s.damage || !s.maxDamage) return '';
+  const left = Math.max(0, 1 - s.damage / s.maxDamage);
+  return `<span class="inv-durability"><span style="width:${Math.round(left * 100)}%;background:hsl(${Math.round(left * 120)},100%,50%)"></span></span>`;
+}
+
 export class ContainerDialog {
   constructor() {
     this.el = null;
@@ -245,20 +252,23 @@ export class ContainerDialog {
     if (src === dst && d.slot === slot) return;
     const s = src.view()?.slots[d.slot];
     if (!s) return;
+    // stacks keep their components (durability, shulker box contents) when moved
+    const with_ = (st, count) => ({ id: st.id, count, ...(st.components ? { components: st.components } : {}) });
+    const sameComponents = JSON.stringify(cur?.components ?? null) === JSON.stringify(s.components ?? null);
     if (!cur) {
-      dst.setSlot(slot, { id: s.id, count: s.count });
+      dst.setSlot(slot, with_(s, s.count));
       if (!copy) src.setSlot(d.slot, null);
-    } else if (cur.id === s.id) {
+    } else if (cur.id === s.id && sameComponents) {
       const n = Math.min(s.count, this.maxOf(s.id) - cur.count);
       if (n > 0) {
-        dst.setSlot(slot, { id: s.id, count: cur.count + n });
-        if (!copy) src.setSlot(d.slot, s.count - n > 0 ? { id: s.id, count: s.count - n } : null);
+        dst.setSlot(slot, with_(s, cur.count + n));
+        if (!copy) src.setSlot(d.slot, s.count - n > 0 ? with_(s, s.count - n) : null);
       }
     } else if (copy) {
-      dst.setSlot(slot, { id: s.id, count: s.count });
+      dst.setSlot(slot, with_(s, s.count));
     } else {
-      dst.setSlot(slot, { id: s.id, count: s.count });
-      src.setSlot(d.slot, { id: cur.id, count: cur.count });
+      dst.setSlot(slot, with_(s, s.count));
+      src.setSlot(d.slot, with_(cur, cur.count));
     }
   }
 
@@ -328,10 +338,10 @@ export class ContainerDialog {
       const locked = !!c.disabled?.[i];
       const cls = ['inv-slot', locked && 'locked', selectable && i === this.selectedSlot && 'selected',
         hotbar && i === 0 && 'hotbar-first', hotbar && i === c.active && 'active'].filter(Boolean).join(' ');
-      const title = s ? `${this.displayName(s.id)} × ${s.count} (stacks to ${s.max})` : locked ? `Slot ${i} (disabled)` : hotbar ? `Hotbar ${i + 1}` : `Slot ${i}`;
+      const title = s ? `${this.displayName(s.id)} × ${s.count} (stacks to ${s.max})${s.damage ? ` · durability ${s.maxDamage - s.damage}/${s.maxDamage}` : ''}` : locked ? `Slot ${i} (disabled)` : hotbar ? `Hotbar ${i + 1}` : `Slot ${i}`;
       return `
       <div class="${cls}" data-grid="${gridKey}" data-slot="${i}" role="gridcell"${s ? ' draggable="true"' : ''} title="${esc(title)}">
-        ${s ? this.iconHtml(s.id) + (s.count > 1 ? `<span class="inv-count">${s.count}</span>` : '') : ''}
+        ${s ? this.iconHtml(s.id) + (s.count > 1 ? `<span class="inv-count">${s.count}</span>` : '') + durabilityBar(s) : ''}
       </div>`;
     }).join('');
   }

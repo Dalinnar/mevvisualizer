@@ -21,6 +21,17 @@
 const { Mesh, BlockState, SpecialRenderers, Structure, StructureRenderer } = deepslate;
 
 import { CHUNK_BITS } from './structure.js';
+import { doubleChestHalfData } from './sim/EntityModels.js';
+
+// Chests drawn as one half of a double chest when their type is left/right
+// (deepslate only has the single chest): block -> texture name in entity/chest/.
+const DOUBLE_CHEST_TEXTURE = {
+  'minecraft:chest': 'normal', 'minecraft:trapped_chest': 'trapped',
+  'minecraft:copper_chest': 'copper', 'minecraft:exposed_copper_chest': 'copper_exposed',
+  'minecraft:weathered_copper_chest': 'copper_weathered', 'minecraft:oxidized_copper_chest': 'copper_oxidized',
+  'minecraft:waxed_copper_chest': 'copper', 'minecraft:waxed_exposed_copper_chest': 'copper_exposed',
+  'minecraft:waxed_weathered_copper_chest': 'copper_weathered', 'minecraft:waxed_oxidized_copper_chest': 'copper_oxidized',
+};
 
 const R_BITS = 5;
 const R = 1 << R_BITS;      // render chunk edge (blocks)
@@ -201,13 +212,20 @@ export class ChunkMesher {
       north: !!(mask & NORTH), south: !!(mask & SOUTH),
     };
     const mesh = new Mesh();
+    let extra = null; // raw template vertices added after the deepslate mesh
     try {
       const name = info.state.getName();
       const props = info.state.getProperties();
       const def = this.resources.getBlockDefinition(name);
       if (def) mesh.merge(def.getMesh(name, props, this.resources, this.resources, cull));
-      const special = SpecialRenderers.getBlockMesh(info.state, undefined, this.resources, cull);
-      if (!special.isEmpty()) mesh.merge(special);
+      const chestTexture = DOUBLE_CHEST_TEXTURE[name.toString()];
+      if (chestTexture && (props.type === 'left' || props.type === 'right')) {
+        const uv = this.resources.getTextureUV(`minecraft:entity/chest/${chestTexture}_${props.type}`);
+        extra = doubleChestHalfData(uv, props.type, props.facing);
+      } else {
+        const special = SpecialRenderers.getBlockMesh(info.state, undefined, this.resources, cull);
+        if (!special.isEmpty()) mesh.merge(special);
+      }
     } catch (e) {
       const key = info.state.toString();
       if (!this.warned.has(key)) {
@@ -216,6 +234,12 @@ export class ChunkMesher {
       }
     }
     t = meshToTemplate(mesh, info.transparent);
+    if (extra?.length) {
+      const data = new Float32Array((t.data?.length ?? 0) + extra.length);
+      if (t.data) data.set(t.data);
+      data.set(extra, t.data?.length ?? 0);
+      t = { quads: t.quads + extra.length / FPQ, data, transparent: info.transparent };
+    }
     info.templates[mask] = t;
     return t;
   }

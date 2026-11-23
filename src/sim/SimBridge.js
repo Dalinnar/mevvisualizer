@@ -9,7 +9,7 @@ import { loadFromStructureBuilder, loadRegionExtras } from '../eng/io/litematic.
 import { PistonMovingBlockEntity } from '../eng/blockentity/PistonMovingBlockEntity.js';
 import { DaylightDetectorBlockEntity } from '../eng/blocks/MiscRedstoneBlocks.js';
 import { PrimedTnt } from '../eng/entity/PrimedTnt.js';
-import { minecartMesh, minecartContentsMatrix } from './EntityModels.js';
+import { minecartMesh, minecartContentsMatrix, itemSpriteMesh, itemBlockMatrix } from './EntityModels.js';
 
 const num = tag => Number(tag?.value ?? tag);
 
@@ -183,8 +183,9 @@ export class SimBridge {
   }
 
   /** Player breaks a block (viewer coords). */
-  destroy(x, y, z) {
-    const r = this.engine.destroy(...this._e(x, y, z));
+  /** onPickUp(slot): a broken shulker box with items, for the player's inventory; returns what did not fit. */
+  destroy(x, y, z, onPickUp = null) {
+    const r = this.engine.destroy(...this._e(x, y, z), onPickUp);
     this.sync();
     return r;
   }
@@ -217,6 +218,31 @@ export class SimBridge {
   }
 
   // ---- syncing -----------------------------------------------------------------
+
+  /**
+   * How a dropped item is drawn: { uv } for a flat item (its item model's
+   * layer0 texture), { state } for a block item (the block at 1/4 size), or
+   * null when there is nothing to draw. Cached per item.
+   */
+  itemLook(stack) {
+    const item = stack.item;
+    if (!item) return null;
+    this.itemLooks ??= new Map();
+    if (this.itemLooks.has(item)) return this.itemLooks.get(item);
+    let look = null;
+    const res = this.renderer.mesher?.resources;
+    const model = res?.getBlockModel?.('minecraft:item/' + item.name.replace('minecraft:', ''));
+    let layer0 = model?.textures?.layer0;
+    if (typeof layer0 === 'string' && !layer0.startsWith('#')) {
+      if (!layer0.includes(':')) layer0 = 'minecraft:' + layer0;
+      const uv = res.getTextureUV(layer0);
+      if (uv) look = { uv };
+    }
+    if (!look && item.block) look = { state: item.block.defaultBlockState() };
+    if (!res) return look; // resources not loaded yet: do not cache
+    this.itemLooks.set(item, look);
+    return look;
+  }
 
   paletteIndex(state) {
     let p = this.paletteOf.get(state);
@@ -280,6 +306,17 @@ export class SimBridge {
       const ex = e.xo + (e.x - e.xo) * a, ey = e.yo + (e.y - e.yo) * a, ez = e.zo + (e.z - e.zo) * a;
       if (e.isA('FallingBlockEntity')) {
         add(e.blockState, ex - 0.5, ey, ez - 0.5);
+      } else if (e.isA('ItemEntity')) {
+        // ItemEntityRenderer: bobs (sin((age + partial) / 10 + bobOffs) * 0.1 + 0.1) and spins ((age + partial) / 20 + bobOffs)
+        if (ey + 0.5 < view.lo || ey > view.hi) continue;
+        const look = this.itemLook(e.getItem());
+        if (!look) continue;
+        const age = e.age + a;
+        const bob = Math.sin(age / 10 + e.bobOffs) * 0.1 + 0.1;
+        const spin = age / 20 + e.bobOffs;
+        const wx = ex - ox, wy = ey - oy + bob, wz = ez - oz;
+        if (look.uv) out.push({ mesh: itemSpriteMesh(look.uv, wx, wy, wz, spin) });
+        else out.push({ p: this.paletteIndex(look.state), matrix: itemBlockMatrix(wx, wy, wz, spin) });
       } else if (e instanceof PrimedTnt) {
         add(Math.floor(e.fuse / 5) % 2 === 0 ? flash : tnt, ex - 0.5, ey, ez - 0.5);
       } else if (e.isA('AbstractMinecart')) {
