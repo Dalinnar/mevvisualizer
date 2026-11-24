@@ -28,6 +28,8 @@ import { ScaffoldingBlock } from './ScaffoldingBlock.js';
 import { BasePressurePlateBlock, PressurePlateBlock, WeightedPressurePlateBlock } from './PressurePlateBlocks.js';
 import { WebBlock, PowderSnowBlock } from './StuckBlocks.js';
 import { LecternBlock } from './LecternBlock.js';
+import { SaplingBlock, MangrovePropaguleBlock, AzaleaBlock } from './SaplingBlocks.js';
+import { LiquidBlock } from './LiquidBlock.js';
 import { BaseCoralPlantTypeBlock, BaseCoralWallFanBlock, CoralPlantBlock, CoralFanBlock, CoralWallFanBlock } from './CoralBlocks.js';
 
 export const BLOCK_CLASSES = {
@@ -107,6 +109,10 @@ export const BLOCK_CLASSES = {
   WebBlock,
   PowderSnowBlock,
   LecternBlock,
+  SaplingBlock,
+  MangrovePropaguleBlock,
+  AzaleaBlock,
+  LiquidBlock,
 };
 
 /** Registry factory: builds the block object for one definition. */

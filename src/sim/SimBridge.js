@@ -185,6 +185,19 @@ export class SimBridge {
     return at && [at.x - ox, at.y - oy, at.z - oz];
   }
 
+  /**
+   * The block a right-click would place (viewer coords), for the ghost
+   * preview: { pos: [x, y, z], p } with p a builder palette index, or null.
+   */
+  previewPlacement(x, y, z, face, itemId, look, click = null, opts = {}) {
+    const [ox, oy, oz] = this.offset;
+    const engineClick = click && [click[0] + ox, click[1] + oy, click[2] + oz];
+    const r = this.engine.previewPlacement(x + ox, y + oy, z + oz, face, itemId, look, engineClick, opts);
+    if (!r) return null;
+    const p = this.paletteIndex(r.state);
+    return p ? { pos: [r.x - ox, r.y - oy, r.z - oz], p } : null;
+  }
+
   /** Player breaks a block (viewer coords). */
   /** onPickUp(slot): a broken shulker box with items, for the player's inventory; returns what did not fit. */
   destroy(x, y, z, onPickUp = null) {

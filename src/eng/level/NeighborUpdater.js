@@ -22,7 +22,7 @@ function executeShapeUpdate(level, direction, pos, neighborPos, neighborState, u
   const currentState = level.getBlockState(pos);
   if ((updateFlags & UPDATE_SKIP_SHAPE_UPDATE_ON_WIRE) === 0 || !level.WIRE.is(currentState)) {
     level.debugUpdate?.('shape', pos, direction);
-    const newState = level.blockOf(currentState).updateShape(currentState, level, pos, direction, neighborPos, neighborState);
+    const newState = level.updateShapeOf(currentState, pos, direction, neighborPos, neighborState);
     Block.updateOrDestroy(currentState, newState, level, pos, updateFlags, updateLimit);
   }
 }

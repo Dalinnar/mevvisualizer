@@ -32,7 +32,7 @@ export class BaseCoralPlantTypeBlock extends Block {
     if (!scanForWater(level, state, pos)) level.scheduleTick(pos, this, 60 + level.random.nextInt(40));
   }
 
-  /** Placed in air: not waterlogged (fluids are not simulated). */
+  /** Placement waterlogs it only in a water source (Engine.place applies that to every waterloggable block). */
   getStateForPlacement(state) { return this.with(state, 'waterlogged', false); }
 
   updateShape(state, level, pos, directionToNeighbour, neighbourPos, neighbourState) {

@@ -432,9 +432,21 @@ export class ChunkMesher {
   // into one small buffer whenever the list changes.
   setDynamicBlocks(blocks) {
     if (this.disposed) return;
+    this.dynamic = this.buildLooseBlocks(blocks, 'dyn');
+  }
+
+  // A translucent preview (the block a click would place), drawn after
+  // everything else; same entry format as setDynamicBlocks. [] clears it.
+  setGhostBlocks(blocks) {
+    if (this.disposed) return;
+    this.ghost = blocks.length ? this.buildLooseBlocks(blocks, 'ghost') : null;
+  }
+
+  buildLooseBlocks(blocks, key) {
     this.syncPalette();
     const gl = this.gl;
-    const out = this.dynOut ??= { opaque: new FloatOut(), transparent: new FloatOut() };
+    this.looseOut ??= {};
+    const out = this.looseOut[key] ??= { opaque: new FloatOut(), transparent: new FloatOut() };
     out.opaque.reset(); out.transparent.reset();
     const [ox, oy, oz] = this.origin;
     for (const entry of blocks) {
@@ -481,17 +493,17 @@ export class ChunkMesher {
       }
       o.length = base + n;
     }
-    const upload = (fo, key) => {
+    const upload = (fo, kind) => {
       const quads = Math.min(fo.length / FPQ, this.maxQuadsPerPiece);
       if (!quads) return [];
       this.dynBuffers ??= {};
-      const vbo = this.dynBuffers[key] ??= gl.createBuffer();
+      const vbo = this.dynBuffers[`${key}:${kind}`] ??= gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
       gl.bufferData(gl.ARRAY_BUFFER, fo.data.subarray(0, quads * FPQ), gl.DYNAMIC_DRAW);
       this.ensureIndexCapacity(quads);
       return [{ vbo, quads }];
     };
-    this.dynamic = { opaque: upload(out.opaque, 'opaque'), transparent: upload(out.transparent, 'transparent'), blocks };
+    return { opaque: upload(out.opaque, 'opaque'), transparent: upload(out.transparent, 'transparent'), blocks };
   }
 
   // Draws a list of pieces with the renderer's active (block) shader.
@@ -527,6 +539,7 @@ export class ChunkMesher {
     for (const vbo of Object.values(this.dynBuffers || {})) this.gl.deleteBuffer(vbo);
     this.dynBuffers = null;
     this.dynamic = null;
+    this.ghost = null;
     this.disposed = true;
     if (this.indexBuffer) this.gl.deleteBuffer(this.indexBuffer);
     this.indexBuffer = null;
@@ -592,6 +605,32 @@ export class FastStructureRenderer extends StructureRenderer {
   /** Blocks drawn at fractional positions on top of the chunk meshes (see ChunkMesher.setDynamicBlocks). */
   setDynamicBlocks(blocks) {
     this.mesher.setDynamicBlocks(blocks);
+  }
+
+  /** The translucent preview block(s) (see ChunkMesher.setGhostBlocks). */
+  setGhostBlocks(blocks) {
+    this.mesher.setGhostBlocks(blocks);
+  }
+
+  // Draws the ghost blocks at `alpha` opacity: a depth-only pass first, so
+  // only the nearest ghost surface shows, then the color pass blended at a
+  // fixed opacity (like the tutorial's ghost layers).
+  drawGhost(viewMatrix, alpha = 0.45) {
+    const ghost = this.mesher.ghost;
+    if (!ghost) return;
+    const gl = this.gl;
+    this.setShader(this.shaderProgram);
+    this.setTexture(this.atlasTexture, this.resources.getPixelSize?.());
+    this.prepareDraw(viewMatrix);
+    gl.colorMask(false, false, false, false);
+    this.mesher.drawPieces(this, ghost.opaque);
+    this.mesher.drawPieces(this, ghost.transparent);
+    gl.colorMask(true, true, true, true);
+    gl.blendColor(0, 0, 0, alpha);
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    this.mesher.drawPieces(this, ghost.opaque);
+    this.mesher.drawPieces(this, ghost.transparent);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   }
 
   // Call after changing blocks in the builder (e.g. from the redstone

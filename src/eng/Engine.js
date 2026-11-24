@@ -24,6 +24,9 @@ import { AABB } from './phys/AABB.js';
 import { dropItemStack } from './entity/ItemEntity.js';
 import { placeItemFrame, ITEM_FRAME_TYPES } from './entity/ItemFrame.js';
 import { LecternBlockEntity, LecternBlock } from './blocks/LecternBlock.js';
+import { growCrop } from './blocks/SaplingBlocks.js';
+import { bucketFluid, emptyContents, pickupBlock, hasPickableFluid } from './item/BucketItem.js';
+import { WATER, isLiquidBlockContainer } from './level/Fluids.js';
 
 /**
  * A container slot as the viewer sees it: { id, count, max }, plus the item's
@@ -110,12 +113,50 @@ export class Engine {
     const level = this.level;
     if (raw) return level.setBlock(pos, state, UPDATE_ALL);
     const block = level.blockOf(state);
-    state = block.getStateForPlacement(state, level, pos, ctx);
+    state = this.placementState(state, pos, ctx);
     if (state == null) return false;
     if (!level.setBlock(pos, state, UPDATE_ALL | UPDATE_IMMEDIATE)) return false;
     const placed = level.getBlockState(pos);
     if (block.is(placed)) block.setPlacedBy(level, pos, placed);
     return true;
+  }
+
+  /** The state a player placement of `state` at pos ends up as (getStateForPlacement + waterlogging), or null. */
+  placementState(state, pos, ctx) {
+    const level = this.level;
+    state = level.blockOf(state).getStateForPlacement(state, level, pos, ctx);
+    if (state == null) return null;
+    // SimpleWaterloggedBlock placement: waterlogged in a water source
+    if (this.registry.hasProperty(state, 'waterlogged')) state = this.registry.setValue(state, 'waterlogged', level.getFluidState(pos).is(WATER));
+    return state;
+  }
+
+  /**
+   * What placeItem would place, without changing the world (the viewer's
+   * ghost block): { x, y, z, state } or null when the click would use the
+   * clicked block instead (levers, containers, ... unless sneaking), the item
+   * is not a block, or nothing fits. Scaffolding has no preview.
+   */
+  previewPlacement(x, y, z, face, itemId, look, click = null, { sneaking = false } = {}) {
+    const item = this.registry.items.get(itemId.includes(':') ? itemId : 'minecraft:' + itemId);
+    const block = item?.block;
+    if (!block || block.isA('ScaffoldingBlock')) return null;
+    const R = this.registry, level = this.level;
+    let pos = new BlockPos(x, y, z);
+    const clicked = level.getBlockState(pos);
+    if (this.minecartAt(x, y, z)?.addFuel) return null;
+    if (!sneaking && (level.blockOf(clicked).useItemOn || this.isUsable(x, y, z))) return null;
+    const replacing = R.canBeReplaced(clicked) && !R.isAir(clicked);
+    if (!replacing) pos = pos.relative(face);
+    if (!level.isInValidBounds(pos) || !R.canBeReplaced(level.getBlockState(pos))) return null;
+    const rel = click ? [click[0] - pos.x, click[1] - pos.y, click[2] - pos.z] : [0.5, 0.5, 0.5];
+    const ctx = { face, look, click: rel, replacing, sneaking };
+    for (const candidate of placementCandidates(R, block, ctx)) {
+      if (!level.blockOf(candidate).canSurvive(candidate, level, pos)) continue;
+      const state = this.placementState(candidate, pos, ctx);
+      return state == null ? null : { x: pos.x, y: pos.y, z: pos.z, state };
+    }
+    return null;
   }
 
   /**
@@ -147,6 +188,16 @@ export class Engine {
     if (!sneaking) {
       if (clickedBlock.useItemOn?.(new ItemStack(item, 1, components && structuredClone(components)), clicked, level, pos)) return { x, y, z, used: true };
       if (this.isUsable(x, y, z) && this.use(x, y, z, look, face, click)) return { x, y, z, used: true };
+    }
+    // BucketItem.use: pick up the fluid in front of the clicked face (or drain the clicked block), or empty the bucket
+    if (item.name === 'minecraft:bucket' || item.name === 'minecraft:powder_snow_bucket' || bucketFluid(item.name)) {
+      return this.useBucket(item.name, pos, face, sneaking);
+    }
+    // BoneMealItem.useOn: bone meal on a sapling, propagule or azalea (growWaterPlant is not simulated).
+    if (item.name === 'minecraft:bone_meal') {
+      if (!growCrop(new ItemStack(item, 1), level, pos)) return null;
+      level.onLevelEvent?.('bone_meal_use', pos);
+      return { x, y, z, used: true };
     }
     // HangingEntityItem.useOn: an item frame hangs on the clicked face.
     if (ITEM_FRAME_TYPES[item.name]) {
@@ -183,6 +234,31 @@ export class Engine {
       return null;
     }
     return null;
+  }
+
+  /**
+   * BucketItem.use for a player (creative: the bucket is not used up). The
+   * empty bucket's ray stops at fluid sources (ClipContext.Fluid.SOURCE_ONLY):
+   * the source in front of the clicked face, else the clicked block itself
+   * (a waterlogged block is drained). A filled bucket goes into the clicked
+   * block when it is waterloggable (water only), else in front of the face.
+   * @returns {{x:number,y:number,z:number,used:true,item?:string}|null} item: the filled bucket
+   */
+  useBucket(itemName, pos, face, sneaking = false) {
+    const level = this.level;
+    if (itemName === 'minecraft:bucket') {
+      for (const p of [pos.relative(face), pos]) {
+        if (!hasPickableFluid(level, p) && !(p === pos && level.registry.hasFluid(level.getBlockState(p)))) continue;
+        const filled = pickupBlock(level, p, level.getBlockState(p));
+        if (filled) return { x: p.x, y: p.y, z: p.z, used: true, item: filled };
+        return null;
+      }
+      return null;
+    }
+    const clicked = level.getBlockState(pos);
+    const placePos = isLiquidBlockContainer(level, clicked) && bucketFluid(itemName) === WATER ? pos : pos.relative(face);
+    if (!emptyContents(level, itemName, placePos, { pos, face }, { sneaking, creative: true })) return null;
+    return { x: placePos.x, y: placePos.y, z: placePos.z, used: true, item: 'minecraft:bucket' };
   }
 
   /**
@@ -517,8 +593,15 @@ export class Engine {
     }
     L.blockTicks.cleanup();
 
-    // Fluids, raids and spawning are not simulated yet.
     yield { phase: 'blockTicksDone' };
+
+    L.fluidTicks.collect(L.gameTime, 65536);
+    while ((t = L.fluidTicks.runNext((pos, fluid) => L.tickFluid(pos, fluid)))) {
+      yield { phase: 'fluidTick', pos: t.pos, fluid: t.type.name };
+    }
+    L.fluidTicks.cleanup();
+    // Raids and spawning are not simulated.
+    yield { phase: 'fluidTicksDone' };
 
     L.tickRandomBlocks(); // chunkSource.tick -> tickChunks
     yield { phase: 'randomTicksDone' };
@@ -591,8 +674,10 @@ export class Engine {
 
   /** Pending scheduled ticks in execution order. */
   pendingTicks() {
-    return this.level.blockTicks.pending().map(t => ({
-      pos: t.pos, block: t.type.name, inTicks: t.triggerTick - this.level.gameTime, priority: t.priority,
-    }));
+    const L = this.level;
+    return [
+      ...L.blockTicks.pending().map(t => ({ pos: t.pos, block: t.type.name, inTicks: t.triggerTick - L.gameTime, priority: t.priority })),
+      ...L.fluidTicks.pending().map(t => ({ pos: t.pos, fluid: t.type.name, inTicks: t.triggerTick - L.gameTime, priority: t.priority })),
+    ];
   }
 }

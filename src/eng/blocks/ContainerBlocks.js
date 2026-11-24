@@ -4,7 +4,7 @@
 // Dispenser item behaviours ported: TNT, minecarts, flint and steel (primes
 // TNT, lights campfires / candles / candle cakes; it does not place fire:
 // fire is not simulated), buckets (pick up and place water / lava sources and
-// powder snow, waterlog blocks; fluids do not flow) and shulker boxes (placed
+// powder snow, waterlog blocks; see item/BucketItem.js), bone meal and shulker boxes (placed
 // with their contents). Every other item uses the default behaviour
 // (DefaultDispenseItemBehavior): it is shot out as an item entity. Droppers
 // put the item into the container in front, or shoot it.
@@ -23,6 +23,8 @@ import { HopperBlockEntity, addItem, getContainerAt, hopperEntityInside } from '
 import { PrimedTnt } from '../entity/PrimedTnt.js';
 import { MINECART_TYPES } from '../entity/Minecarts.js';
 import { spawnItem } from '../entity/ItemEntity.js';
+import { growCrop } from './SaplingBlocks.js';
+import { emptyContents, pickupBlock } from '../item/BucketItem.js';
 
 /** Containers.updateNeighboursAfterDestroy */
 function updateNeighboursAfterDestroy(state, level, pos) {
@@ -75,7 +77,6 @@ export class ChestBlock extends Block {
   }
 
   updateShape(state, level, pos, directionToNeighbour, neighbourPos, neighbourState) {
-    // (waterlogged chests schedule a water tick here: fluids are not simulated yet)
     const R = this.registry;
     if (this.chestCanConnectTo(neighbourState) && directionToNeighbour.isHorizontal()) {
       const neighbourType = R.getValue(neighbourState, 'type');
@@ -229,6 +230,7 @@ const DISPENSE_BEHAVIORS = {
     return itemStack;
   },
   'minecraft:flint_and_steel': dispenseFlintAndSteel,
+  'minecraft:bone_meal': dispenseBoneMeal,
   'minecraft:bucket': dispenseEmptyBucket,
   'minecraft:water_bucket': dispenseFilledBucket,
   'minecraft:lava_bucket': dispenseFilledBucket,
@@ -269,6 +271,19 @@ function consumeWithRemainder(level, state, pos, dispensed, remainder) {
 }
 
 /**
+ * The bone meal OptionalDispenseItemBehavior: bone meal on the block in front
+ * (saplings, propagules, azaleas); nothing is shot out when it cannot be used.
+ * (BoneMealItem.growWaterPlant, for water in front, is not simulated.)
+ */
+function dispenseBoneMeal(level, state, pos, dispensed) {
+  const target = pos.relative(facingOf(level, state));
+  const success = growCrop(dispensed, level, target);
+  if (success) level.onLevelEvent?.('bone_meal_use', target);
+  level.onLevelEvent?.(success ? 'dispense' : 'dispense_fail', pos);
+  return dispensed;
+}
+
+/**
  * FlintAndSteelDispenseItemBehavior: lights an unlit campfire, candle or
  * candle cake, or primes TNT, in front. It always uses one durability unless
  * TNT could not be primed. (Placing fire in front of it is not simulated.)
@@ -295,86 +310,15 @@ function dispenseFlintAndSteel(level, state, pos, dispensed) {
   return dispensed;
 }
 
-/** Bucket item -> fluid it holds, and the block a solid bucket places. */
-const BUCKET_FLUID = { 'minecraft:lava_bucket': 'lava' };
-const SOLID_BUCKET_BLOCK = { 'minecraft:powder_snow_bucket': 'powder_snow' };
-
-/** BlockBehaviour.canBeReplaced(state, fluid): replaceable or not solid (end portals / gateways never). */
-function canBeReplacedByFluid(level, state) {
-  const R = level.registry, name = level.blockOf(state).name;
-  if (name === 'minecraft:end_portal' || name === 'minecraft:end_gateway') return false;
-  return R.canBeReplaced(state) || !R.isSolid(state);
-}
-
-/**
- * BucketItem.emptyContents (no player) / SolidBucketItem.emptyContents:
- * water waterlogs a waterloggable block; otherwise a replaceable or non-solid
- * block is broken (with drops) and the fluid source placed. Fluids do not
- * flow (not simulated).
- */
-function emptyBucketContents(level, itemName, pos) {
-  const R = level.registry;
-  const solidBlock = SOLID_BUCKET_BLOCK[itemName];
-  if (solidBlock) {
-    if (!level.isInValidBounds(pos) || !R.isAir(level.getBlockState(pos))) return false;
-    level.setBlockAndUpdate(pos, R.block(solidBlock).defaultBlockState());
-    return true;
-  }
-  const fluid = BUCKET_FLUID[itemName] ?? 'water';
-  const blockState = level.getBlockState(pos);
-  const block = level.blockOf(blockState);
-  const mayReplace = canBeReplacedByFluid(level, blockState);
-  const waterloggable = block.propByName.has('waterlogged'); // SimpleWaterloggedBlock (LiquidBlockContainer)
-  const placeLiquid = mayReplace || (waterloggable && fluid === 'water');
-  if (!(R.isAir(blockState) || placeLiquid)) return false;
-  if (waterloggable && fluid === 'water') {
-    // SimpleWaterloggedBlock.placeLiquid
-    if (!block.get(blockState, 'waterlogged')) level.setBlockAndUpdate(pos, block.with(blockState, 'waterlogged', true));
-    return true;
-  }
-  if (mayReplace && !R.isLiquid(blockState)) level.destroyBlock(pos, true);
-  const source = R.block(fluid).defaultBlockState(); // level=0: the source block
-  return level.setBlock(pos, source, UPDATE_ALL | UPDATE_IMMEDIATE) || R.isFluidSource(blockState);
-}
-
 /** The filled-bucket behaviour: empty it in front and keep the empty bucket, else drop it like any item. */
 function dispenseFilledBucket(level, state, pos, dispensed) {
   const target = pos.relative(facingOf(level, state));
-  if (emptyBucketContents(level, dispensed.item.name, target)) {
+  if (emptyContents(level, dispensed.item.name, target)) {
     const result = consumeWithRemainder(level, state, pos, dispensed, new ItemStack(level.registry.items.get('minecraft:bucket'), 1));
     level.onLevelEvent?.('dispense', pos);
     return result;
   }
   return defaultDispense(level, state, pos, dispensed);
-}
-
-/**
- * BucketPickup.pickupBlock: a water/lava source or powder snow is taken
- * (replaced by air), a waterlogged block is drained. Returns the filled
- * bucket's item name, or null.
- */
-function pickupBlock(level, pos, state) {
-  const block = level.blockOf(state);
-  if (block.isA('LiquidBlock')) {
-    if (block.get(state, 'level') !== 0) return null;
-    level.setBlock(pos, level.AIR, UPDATE_ALL | UPDATE_IMMEDIATE);
-    return block.name === 'minecraft:lava' ? 'minecraft:lava_bucket' : 'minecraft:water_bucket';
-  }
-  if (block.isA('PowderSnowBlock')) {
-    level.setBlock(pos, level.AIR, UPDATE_ALL | UPDATE_IMMEDIATE);
-    return 'minecraft:powder_snow_bucket';
-  }
-  if (block.isA('BubbleColumnBlock')) {
-    level.setBlock(pos, level.AIR, UPDATE_ALL | UPDATE_IMMEDIATE);
-    return 'minecraft:water_bucket';
-  }
-  if (block.propByName.has('waterlogged')) { // SimpleWaterloggedBlock
-    if (!block.get(state, 'waterlogged')) return null;
-    level.setBlockAndUpdate(pos, block.with(state, 'waterlogged', false));
-    if (!block.canSurvive(state, level, pos)) level.destroyBlock(pos, true);
-    return 'minecraft:water_bucket';
-  }
-  return null;
 }
 
 /** The empty-bucket behaviour: fill it from the block in front, else drop it like any item. */

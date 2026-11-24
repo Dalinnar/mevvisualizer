@@ -1,7 +1,7 @@
 // Ports of BaseRailBlock, RailState, RailBlock, PoweredRailBlock (powered and
 // activator rails) and DetectorRailBlock (26.3).
 //
-// Rails are not waterlogged here (no fluids yet). Detector rails are pressed
+// Rails are waterlogged when placed in a water source (Engine.place). Detector rails are pressed
 // by minecarts (entityInside) and read container carts for comparators.
 
 import { Block } from './Block.js';

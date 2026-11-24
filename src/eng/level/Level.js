@@ -12,6 +12,7 @@ import { JavaRandom } from '../core/JavaRandom.js';
 import { skyDarken, sunAngle } from './DayTime.js';
 import { EntityStorage } from './EntityStorage.js';
 import { boxesFaceSturdy } from '../phys/Shapes.js';
+import { fluidStateOf, tickFluid, tickDelayOf } from './Fluids.js';
 import {
   UPDATE_NEIGHBORS, UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE, UPDATE_SUPPRESS_DROPS, UPDATE_MOVE_BY_PISTON,
   UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS, UPDATE_SKIP_ON_PLACE, UPDATE_ALL, UPDATE_LIMIT, UPDATE_SHAPE_ORDER, Block,
@@ -21,7 +22,7 @@ const sectionKey = (sx, sy, sz) => ((sx + 0x8000) * 0x10000 + (sy + 0x8000)) * 0
 
 export class Level {
   /** @param {import('../registry/Registry.js').Registry} registry */
-  constructor(registry, { minY = -64, height = 384, maxChainedNeighborUpdates = 1000000, seed = 0 } = {}) {
+  constructor(registry, { minY = -64, height = 384, maxChainedNeighborUpdates = 1000000, seed = 0, treeGrowth = 'max' } = {}) {
     this.registry = registry;
     this.minY = minY;
     this.maxY = minY + height; // exclusive
@@ -60,6 +61,11 @@ export class Level {
     /** Overworld clock (time of day, ticks). Fixed unless daylightCycle is on. */
     this.dayTime = 6000;
     this.daylightCycle = false;
+    /** Sapling growth: 'max' (bone meal grows the tallest tree at once, no random-tick growth) or 'vanilla'. */
+    this.treeGrowth = treeGrowth;
+    /** GameRules.WATER_SOURCE_CONVERSION / LAVA_SOURCE_CONVERSION */
+    this.waterSourceConversion = true;
+    this.lavaSourceConversion = false;
 
     const R = registry;
     this.AIR = R.AIR;
@@ -332,6 +338,33 @@ export class Level {
   // ---- scheduled ticks ---------------------------------------------------------
 
   nextSubTickCount() { return this.subTickCount++; }
+
+  /** ServerLevel.scheduleTick(pos, fluid, delay): fluid ticks share the sub-tick counter with block ticks. */
+  scheduleFluidTick(pos, fluid, tickDelay, priority = TickPriority.NORMAL) {
+    this.fluidTicks.schedule({
+      type: fluid, pos, triggerTick: this.gameTime + tickDelay, priority, subTickOrder: this.nextSubTickCount(),
+    });
+  }
+
+  /** ServerLevel.tickFluid */
+  tickFluid(pos, fluid) { tickFluid(this, pos, fluid); }
+
+  /** Level.getFluidState */
+  getFluidState(pos) { return fluidStateOf(this.registry, this.getBlockState(pos)); }
+
+  /**
+   * BlockState.updateShape. Every block that holds water but is not a liquid
+   * (waterlogged blocks, kelp, seagrass, bubble columns) schedules its water
+   * tick here first, as each of their vanilla updateShape methods does.
+   */
+  updateShapeOf(state, pos, direction, neighbourPos, neighbourState) {
+    const block = this.blockOf(state);
+    if (this.registry.hasFluid(state) && !block.isA('LiquidBlock')) {
+      const fs = fluidStateOf(this.registry, state);
+      this.scheduleFluidTick(pos, fs.type, tickDelayOf(fs.type));
+    }
+    return block.updateShape(state, this, pos, direction, neighbourPos, neighbourState);
+  }
 
   scheduleTick(pos, block, tickDelay, priority = TickPriority.NORMAL) {
     this.blockTicks.schedule({

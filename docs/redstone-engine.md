@@ -173,13 +173,15 @@ placement origin) so a build is simulated at its real coordinates.
 - [x] Coral fans (coral TNT dupers), wall/fence/pane connections
 - [x] Lecterns: LecternBlock/LecternBlockEntity (book placement, page count from the book's content, comparator floor(page / (pages - 1) * 14) + 1, 2-tick pulse on a page turn, strong power down, book dropped when broken); viewer lectern dialog (turn pages, take the book, replace it with a book of N pages)
 - [x] Item frames and glow item frames (entities): HangingEntityItem placement on any face, right-click puts the item in / rotates it, left-click (creative) takes it out / breaks the frame, comparators read rotation + 1 through a conductor (ComparatorBlock.getItemFrame, none when two frames face the same way there), survival check every 100 ticks, broken at once by pistons and explosions; litematic loading; drawn with the block/item_frame model and the item
+- [x] Saplings and bone meal (`src/eng/levelgen/`): TreeGrower (variants, 2x2 mega trees, bee variants near flowers), TreeFeature (space check, flags-19 placement, updateLeaves, edge shape updates), all trunk placers, the foliage placers, decorators and the mangrove root placer that sapling trees use; saplings, mangrove propagules and azalea bushes with their survival rules; bone meal by hand and from dispensers. `Level.treeGrowth`: `'max'` (default: bone meal always grows the tallest tree the trunk placer allows, falling back to the next lower height that fits; no random-tick growth) or `'vanilla'` (45%, two stages, random height, random ticks). Not ported: underwater bone meal (growWaterPlant), bone meal on other blocks (grass, crops, ...), bees in generated nests, vine/shelf mushroom block behaviour.
+- [x] Fluids (`src/eng/level/Fluids.js`, `blocks/LiquidBlock.js`): FlowingFluid for water (5 gt, drop-off 1, slope search 4, infinite sources) and lava (30 gt, drop-off 2, slope 2, rising lava 4x slower 3 in 4), fluid ticks after block ticks, wall/face checks from collision shapes (slabs, stairs, trapdoors), #washed_away_by_fluids blocks dropped by water, waterlogged blocks as sources (their water tick on every shape update; placement waterlogs in a source), lava + water -> obsidian / cobblestone / stone (and basalt on soul soil with blue ice). Buckets for players and dispensers (`item/BucketItem.js`). Entities in fluids (EntityFluidInteraction): currents push items (twice a tick, like vanilla) and primed TNT, items float (0.99 / 0.95 drag), lava sets things on fire and burns items (netherite survives), concrete powder stops falling in water; TNT exploding in water breaks no blocks (fluid resistance 100). Not ported: bubble columns, lava starting fires, nether fast lava / evaporation, minecarts and falling blocks pushed by currents, the fast-fall concrete clip.
 - [x] M2 pistons: PistonBaseBlock (QC, events 0/1/2), PistonStructureResolver (12 limit, slime/honey, collision reorder), PistonHeadBlock, MovingPistonBlock, PistonMovingBlockEntity (B36, finalTick, 3-tick move), per-position ticker rebinding like LevelChunk, locational deleteAfterMove (JavaHashMap); interpolated moving-block rendering
 
 ### Missing (known gaps, roughly in priority order)
 - [ ] **Comparison oracle** (M4). Until it exists, "1:1" means "ported line by line", not "verified".
 - [ ] Recipes: crafter products and brewing (the data is in `data/minecraft/recipe`); furnace experience. Chiseled bookshelf.
 - [ ] Sky light engine (daylight detectors use open-sky = 15, any opaque block above = 0), weather.
-- [ ] Dispenser item behaviours still missing: projectiles (arrows, fire charges, wind charges), bone meal, armor stands, boats. (TNT, minecarts, flint and steel, buckets and shulker boxes are ported.)
+- [ ] Dispenser item behaviours still missing: projectiles (arrows, fire charges, wind charges), armor stands, boats. (TNT, minecarts, flint and steel, buckets, shulker boxes and bone meal are ported.)
 - [ ] Trapped chest signal (needs players viewing it) and container minecarts.
 - [ ] Entities (M5): pistons pushing/launching entities (slime bounce, honey drag), item entities, TNT, minecarts, falling blocks, pressure plates, tripwire,
       detector rails, arrows on buttons/targets. (Item entities, TNT, minecarts, falling blocks, pressure plates and item frames are done.)
@@ -190,9 +192,9 @@ placement origin) so a build is simulated at its real coordinates.
       also falls back to `useWithoutItem` (e.g. a lever toggles even with a block in hand).
 - [ ] Copper weathering of doors/trapdoors (random ticks), wind charges and explosions toggling
       doors/trapdoors/fence gates (need M5).
-- [ ] Fluids and fluid ticks (water/lava flow, waterlogging updates).
-- [ ] Random-tick behaviours of other blocks (crops, saplings, copper weathering, budding amethyst, …):
-      the random-tick loop exists, but only redstone ore reacts. RNG matches vanilla in algorithm, not seed.
+- [ ] Bubble columns (soul sand / magma), minecarts in water, lava fire spread.
+- [ ] Random-tick behaviours of other blocks (crops, copper weathering, budding amethyst, …):
+      the random-tick loop exists; redstone ore, leaves and (in `'vanilla'` tree growth) saplings react. RNG matches vanilla in algorithm, not seed.
 - [ ] Block tags: generated from `data/minecraft/tags/block` (needed e.g. by
       `canSupportCenter` with `UNSTABLE_BOTTOM_CENTER`, rails, pistons).
 - [ ] Block shapes (collision and support boxes) for entities; we currently only have sturdy-face bits.

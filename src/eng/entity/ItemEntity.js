@@ -2,14 +2,17 @@
 // spawning helpers that create them: DefaultDispenseItemBehavior.spawnItem,
 // Containers.dropItemStack / dropContents and Entity.spawnAtLocation.
 //
-// Each tick: gravity 0.04 (no fluids yet), pushed out of full blocks it is
+// Each tick: gravity 0.04, or in water / lava deeper than 0.1 it floats up
+// (0.99 / 0.95 drag, +0.0005 up while slower than 0.06); currents push it
+// twice per tick (baseTick and the end of tick). Lava burns it (4 damage a
+// tick, 5 health) unless fire resistant (netherite). Pushed out of full blocks it is
 // stuck in (moveTowardsClosestSpace), moves unless it is resting on the ground
 // (then it only moves every 4th tick), drag 0.98 (times the friction of the
 // block below on the ground), bounces at -0.5. It tries to merge with nearby
 // items every 2 ticks while it changes block, every 40 otherwise; it despawns
 // after 6000 ticks. Explosions destroy it (5 health), except nether stars.
 //
-// Not simulated: water/lava movement and burning, players picking items up.
+// Not simulated: players picking items up.
 
 import { Entity } from './Entity.js';
 import { ItemStack } from '../item/ItemStack.js';
@@ -48,6 +51,21 @@ export class ItemEntity extends Entity {
   setItem(itemStack) { this.item = itemStack; }
   getDefaultGravity() { return 0.04; }
   getBlockPosBelowThatAffectsMyMovement() { return this.getOnPos(f(0.999999)); }
+  fireImmune() { return !this.item.canBeHurtBy('is_fire') || super.fireImmune(); }
+
+  /** ItemEntity.hurtServer for fire / lava (damage type tag 'is_fire'). */
+  hurtServer(damageTypeTag, damage) {
+    if (this.removed || !this.item.canBeHurtBy(damageTypeTag)) return false;
+    this.health = Math.trunc(this.health - damage);
+    if (this.health <= 0) this.discard();
+    return true;
+  }
+
+  /** ItemEntity.setFluidMovement */
+  setFluidMovement(multiplier) {
+    const m = this.deltaMovement;
+    this.setDeltaMovement(m[0] * multiplier, m[1] + (m[1] < f(0.06) ? f(5e-4) : 0), m[2] * multiplier);
+  }
   isAlive() { return !this.removed; }
 
   setDefaultPickUpDelay() { this.pickupDelay = 10; }
@@ -56,11 +74,13 @@ export class ItemEntity extends Entity {
 
   tick() {
     if (this.item.isEmpty()) { this.discard(); return; }
-    this.checkBelowWorld(); // super.tick() -> baseTick
+    this.baseTick(); // super.tick()
     if (this.removed) return;
     if (this.pickupDelay > 0 && this.pickupDelay !== INFINITE_PICKUP_DELAY) this.pickupDelay--;
     this.xo = this.position[0]; this.yo = this.position[1]; this.zo = this.position[2];
-    this.applyGravity();
+    if (this.isInWater() && this.getFluidHeight('water') > f(0.1)) this.setFluidMovement(f(0.99));
+    else if (this.isInLava() && this.getFluidHeight('lava') > f(0.1)) this.setFluidMovement(f(0.95));
+    else this.applyGravity();
     this.noPhysics = !noCollision(this.level, this, this.box.deflate(1e-7));
     if (this.noPhysics) this.moveTowardsClosestSpace(this.position[0], (this.box.minY + this.box.maxY) / 2, this.position[2]);
     const d = this.deltaMovement;
@@ -88,6 +108,7 @@ export class ItemEntity extends Entity {
     const rate = moved ? 2 : 40;
     if (this.tickCount % rate === 0 && this.isMergable()) this.mergeWithNeighbours();
     if (this.age !== INFINITE_LIFETIME) this.age++;
+    this.updateFluidInteraction();
     if (this.age >= LIFETIME) this.discard();
   }
 

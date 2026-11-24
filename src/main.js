@@ -13,6 +13,7 @@ import { DIRECTIONS as SIM_DIRECTIONS } from './eng/core/Direction.js';
 const { Mesh, Quad, Vertex, Vector, ShaderProgram } = deepslate;
 const { mat4: mat4Pick, vec4: vec4Pick } = glMatrix;
 import { localToWorld, nbtNum, cloneRegionWithPosition } from './validate.js';
+import { mergeLitematics } from './mergeLitematic.js';
 import { planClusters, stackClusters, getRegionWorlds, encodeStackConfig, decodeStackConfig } from './manualStack.js';
 
 // Region names come from the uploaded file, so escape them before they go
@@ -370,6 +371,8 @@ async function init() {
     // last stacked result (copies included) for the 3D highlights.
     clusters = [], activeCluster = 0, lastRoles = null,
     currentExtLink = null,
+    // File name shown for / used to name downloads of what is loaded (several joined files: "a+b.litematic").
+    loadedSourceName = '',
     // The root NBT compound backing whatever is currently on screen (post
     // stack if any, otherwise the original) — kept in sync so
     // the keyboard region-editing controls (move/delete) always mutate the
@@ -1541,6 +1544,7 @@ async function init() {
         renderer.drawMesh(selectionMesh, { pos: true, color: true });
         gl.enable(gl.CULL_FACE);
       }
+      drawSimCursor(renderer, view);
     }, prevCameraState ? prevCameraState.center : center, prevCameraState ? prevCameraState.viewDist : fitViewDist, (clientX, clientY, viewMatrix, event) => {
       // While simulating, a left click breaks the block under it (right click
       // uses / places, see the contextmenu handler); regions are never selected.
@@ -1659,6 +1663,7 @@ async function init() {
     if (!extLink) return;
 
     currentExtLink = extLink;
+    loadedSourceName = '';
 
     const buffer = await fetchExternalFile(extLink);
     if (!buffer) return;
@@ -1832,6 +1837,8 @@ async function init() {
       case 'start': return `tick ${s.time} started`;
       case 'blockTick': return `scheduled tick${name}${at} (priority ${s.priority})`;
       case 'blockTicksDone': return 'scheduled ticks done';
+      case 'fluidTick': return `fluid tick ${s.fluid.replace('minecraft:', '')}${at}`;
+      case 'fluidTicksDone': return 'fluid ticks done';
       case 'randomTicksDone': return 'random ticks done';
       case 'blockEvent': return `block event${name}${at} (${s.b0}, ${s.b1})`;
       case 'blockEventsDone': return 'block events done';
@@ -1902,6 +1909,8 @@ async function init() {
     lecternDialog?.close();
     const hotbar = document.getElementById('sim-hotbar');
     if (hotbar) hotbar.hidden = true;
+    clearSimCursor();
+    simMouse = null;
     simBridge?.dispose();
     simBridge = null;
     window.mevSim = null;
@@ -1990,6 +1999,91 @@ async function init() {
     const maxT = blockPick ? Math.hypot(...blockPick.at.map((v, i) => v - origin[i])) : Infinity;
     return simBridge.pickEntity(origin, dir, maxT);
   }
+  // ── Simulation cursor ─────────────────────────────────────────────────────
+  // While simulating, the block under the mouse gets a dark outline of its
+  // shape (what a left click breaks / a right click uses), and with a block
+  // in hand a translucent ghost shows what a right click would place there
+  // (Engine.previewPlacement: same rules as placing). Recomputed every frame,
+  // so it follows the camera, the hotbar and blocks changing under it.
+  var SIM_OUTLINE_COLOR = [0.05, 0.05, 0.05];
+  var simMouse = null, simCursorFrame = 0, simOutlineMesh = null, simOutlineKey = null, simGhostKey = null; // var: stopSimulation (above) may run first
+  const requestCursorRedraw = () => {
+    if (!simCursorFrame) simCursorFrame = requestAnimationFrame(() => { simCursorFrame = 0; currentCamera?.redraw(); });
+  };
+  canvas.addEventListener('mousemove', e => {
+    if (!simBridge) return;
+    simMouse = { x: e.clientX, y: e.clientY, shift: e.shiftKey };
+    requestCursorRedraw();
+  });
+  canvas.addEventListener('mouseleave', () => {
+    if (!simMouse) return;
+    simMouse = null;
+    requestCursorRedraw();
+  });
+  // Shift (sneak) changes what a right click does: refresh the ghost.
+  for (const type of ['keydown', 'keyup']) {
+    document.addEventListener(type, e => {
+      if (e.key !== 'Shift' || !simMouse || simMouse.shift === (type === 'keydown')) return;
+      simMouse.shift = type === 'keydown';
+      requestCursorRedraw();
+    });
+  }
+  function clearSimCursor(renderer = currentRenderer) {
+    simOutlineMesh = null;
+    simOutlineKey = simGhostKey = null;
+    renderer?.setGhostBlocks?.([]);
+  }
+  // Picks the block under the mouse with `viewMatrix` (the frame being drawn)
+  // and refreshes the outline mesh and the ghost block when they change.
+  function updateSimCursor(renderer, viewMatrix) {
+    let pick = null, ghost = null;
+    if (simBridge && simMouse && viewMatrix) {
+      const view = renderer.mainView;
+      pick = pickBlockAt(canvas, simMouse.x, simMouse.y, viewMatrix, getActiveProjMatrix(),
+        currentBuilder, renderer.mesher.origin, view.lo, view.hi, simOutline);
+      if (pick && simEntityPick(simMouse.x, simMouse.y, viewMatrix, pick)) pick = null; // an item frame in front
+      const item = pick && playerInventory?.selectedItem;
+      if (item) {
+        ghost = simBridge.previewPlacement(...pick.hit, faceDirection(pick.face), item, pick.dir, pick.at, { sneaking: simMouse.shift });
+      }
+    }
+    // outline: the block's outline boxes, slightly enlarged (vanilla draws it 0.002 out)
+    const boxes = pick ? simOutline(...pick.hit) : null;
+    const outlineKey = pick ? `${pick.hit}` : null;
+    if (outlineKey !== simOutlineKey || (pick && boxes !== simOutlineMesh?.boxes)) {
+      simOutlineKey = outlineKey;
+      simOutlineMesh = null;
+      if (pick) {
+        const [ox, oy, oz] = renderer.mesher.origin;
+        const [x, y, z] = pick.hit;
+        const list = boxes && boxes.length ? boxes : [0, 0, 0, 1, 1, 1];
+        const e = 0.002;
+        const mesh = new Mesh();
+        for (let i = 0; i < list.length; i += 6) {
+          mesh.addLineCube(
+            x - ox + list[i] - e, y - oy + list[i + 1] - e, z - oz + list[i + 2] - e,
+            x - ox + list[i + 3] + e, y - oy + list[i + 4] + e, z - oz + list[i + 5] + e, SIM_OUTLINE_COLOR);
+        }
+        simOutlineMesh = { mesh: mesh.rebuild(gl, { pos: true, color: true }), boxes };
+      }
+    }
+    const ghostKey = ghost ? `${ghost.pos}|${ghost.p}` : null;
+    if (ghostKey !== simGhostKey) {
+      simGhostKey = ghostKey;
+      renderer.setGhostBlocks(ghost ? [{ p: ghost.p, x: ghost.pos[0], y: ghost.pos[1], z: ghost.pos[2] }] : []);
+    }
+  }
+  function drawSimCursor(renderer, viewMatrix) {
+    if (!simBridge) return;
+    updateSimCursor(renderer, viewMatrix);
+    if (simOutlineMesh) {
+      renderer.setShader(renderer.gridShaderProgram);
+      renderer.prepareDraw(viewMatrix);
+      renderer.drawMesh(simOutlineMesh.mesh, { pos: true, color: true });
+    }
+    renderer.drawGhost(viewMatrix);
+  }
+
   // Right-click, in vanilla's order: the clicked block first (open a container,
   // flip a lever, ...), then the held item is placed. Shift+right-click with an
   // item skips the block (place against a lever or chest); with an empty hand
@@ -2157,6 +2251,7 @@ async function init() {
     document.getElementById('enclosing-size-display').innerHTML = '';
     document.getElementById('slider-container').classList.remove('active');
     document.getElementById('file-input').value = '';
+    loadedSourceName = '';
     document.getElementById('stack-count').value = 1;
     document.getElementById('cluster-gap').value = 0;
     document.getElementById('version-controls').style.display = 'none';
@@ -2167,6 +2262,7 @@ async function init() {
   // Name of the loaded litematic: the uploaded file's name, or the last path
   // segment of the ?ext_link= URL. Empty string if neither is known.
   function getSourceFileName() {
+    if (loadedSourceName) return loadedSourceName;
     const uploaded = document.getElementById('file-input').files[0]?.name;
     if (uploaded) return uploaded;
     if (!currentExtLink) return '';
@@ -2262,13 +2358,102 @@ async function init() {
     downloadLitematic(nbtToDownload, `${base}_stack${readCycles()}x${gap ? `_gap${gap}` : ''}.litematic`);
   });
 
+  // ── Loading and joining litematics ───────────────────────────────────────
+  const stripExt = n => n.replace(/\.litematic$/i, '');
+
+  /** Reads and parses the files: [{ nbt, name }] (name without the extension). */
+  async function readLitematics(fileList) {
+    const out = [];
+    for (const file of fileList) {
+      progressDisplay.textContent = `Reading ${file.name}...`;
+      const buffer = await file.arrayBuffer();
+      try {
+        out.push({ nbt: deepslate.NbtFile.read(new Uint8Array(buffer)), name: stripExt(file.name) });
+      } catch (err) {
+        console.error(err);
+        alert(`Could not read ${file.name}: ${err.message}`);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Joins parsed litematics into one (the first is the base, the others go
+   * next to it along +X) and returns the written bytes, or null on failure.
+   */
+  function joinLitematics(parsed) {
+    progressDisplay.textContent = `Joining ${parsed.length} litematics...`;
+    try {
+      const { nbt, warnings } = mergeLitematics(parsed, { gap: 1 });
+      if (warnings.length) alert(warnings.join('\n'));
+      const bytes = nbt.write();
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    } catch (err) {
+      console.error(err);
+      alert(`Could not join the litematics: ${err.message}`);
+      return null;
+    }
+  }
+
+  // "Add litematic": the new files' regions join the loaded litematic (with
+  // any unsaved region moves), placed next to it; the result becomes the new
+  // original, like "Save Region Edits". With nothing loaded it is a normal load.
+  document.getElementById('add-litematic').addEventListener('click', () => document.getElementById('add-file-input').click());
+  document.getElementById('add-file-input').addEventListener('change', async e => {
+    const fileList = [...e.target.files];
+    e.target.value = '';
+    if (!fileList.length) return;
+    if (!originalBuffer) {
+      const dt = new DataTransfer();
+      for (const f of fileList) dt.items.add(f);
+      const input = document.getElementById('file-input');
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change'));
+      return;
+    }
+    progressDisplay.style.display = 'block';
+    const added = await readLitematics(fileList);
+    if (!added.length) { progressDisplay.style.display = 'none'; return; }
+    const baseNbt = hasUnsavedRegionEdits && !lastStackedNbt && currentActiveRoot
+      ? new deepslate.NbtFile(originalNbt.name, currentActiveRoot, originalNbt.compression, originalNbt.littleEndian, originalNbt.bedrockHeader)
+      : deepslate.NbtFile.read(new Uint8Array(originalBuffer));
+    const buffer = joinLitematics([{ nbt: baseNbt, name: stripExt(getSourceFileName()) || 'structure' }, ...added]);
+    if (!buffer) { progressDisplay.style.display = 'none'; return; }
+    originalBuffer = buffer;
+    originalNbt = deepslate.NbtFile.read(new Uint8Array(originalBuffer));
+    loadedSourceName = [stripExt(getSourceFileName()) || 'structure', ...added.map(a => a.name)].join('+') + '.litematic';
+
+    hasUnsavedRegionEdits = false;
+    updateSaveEditsButton();
+    selectedRegionName = null;
+    selectionMesh = null;
+    updateSelectionHud(null);
+    currentExtLink = null; // the joined file no longer matches the original source URL
+    clearConfigFromUrl();
+    syncVersionInput(originalNbt);
+    updateManualStatus();
+    if (hasStackableCluster()) await applyManualStack();
+    else await renderStructure(originalNbt);
+  });
+
   document.getElementById('file-input').addEventListener('change', async e => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const fileList = [...e.target.files];
+    if (!fileList.length) return;
 
     progressDisplay.style.display = 'block';
     progressDisplay.textContent = 'Reading file...';
-    originalBuffer = await file.arrayBuffer();
+    if (fileList.length === 1) {
+      originalBuffer = await fileList[0].arrayBuffer();
+      loadedSourceName = fileList[0].name;
+    } else {
+      // Several files: joined into one litematic with all their regions.
+      const parsed = await readLitematics(fileList);
+      if (!parsed.length) { progressDisplay.style.display = 'none'; return; }
+      const buffer = parsed.length > 1 ? joinLitematics(parsed) : await fileList[0].arrayBuffer();
+      if (!buffer) { progressDisplay.style.display = 'none'; return; }
+      originalBuffer = buffer;
+      loadedSourceName = parsed.map(p => p.name).join('+') + '.litematic';
+    }
 
     progressDisplay.textContent = 'Parsing NBT...';
     const nbt = deepslate.NbtFile.read(new Uint8Array(originalBuffer));

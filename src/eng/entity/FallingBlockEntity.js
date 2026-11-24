@@ -7,8 +7,8 @@
 // entities, so it just disappears). Anvils hurt what they land on and can get
 // damaged by the fall (5% + 5% per block fallen, after the first).
 //
-// Not simulated: water (concrete powder hardening mid-air through the clip
-// check), portals, block entity data.
+// Not simulated: concrete powder hardening mid-air through the fast-fall clip
+// check, portals, block entity data.
 
 import { Entity } from './Entity.js';
 
@@ -62,7 +62,8 @@ export class FallingBlockEntity extends Entity {
     if (!this.removed) {
       const pos = this.blockPosition;
       const isConcrete = block.isA('ConcretePowderBlock');
-      const isStuckInWater = false; // fluids are not simulated
+      // (the fast-fall clip through water sources, speed > 1, is not simulated)
+      const isStuckInWater = isConcrete && level.getFluidState(pos).isWater();
       if (!this.onGround && !isStuckInWater) {
         if ((this.time > 100 && (pos.y <= level.minY || pos.y > level.maxY)) || this.time > 600) {
           this.dropAsItem(block, pos);

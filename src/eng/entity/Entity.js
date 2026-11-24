@@ -3,8 +3,12 @@
 // Entity.move (block collision, onGround, collision flags, bounce, block speed
 // factor), the supporting block, stepOn and entityInside effects.
 //
+// Fluids (EntityFluidInteraction): water and lava currents push the entity,
+// fluid heights decide floating; lava sets it on fire and hurts it, water
+// puts the fire out (fire damage every 20 ticks out of lava).
+//
 // Not ported yet: entity-entity collision, step-up (maxUpStep is 0 for the
-// entities we have), fluids, portals, fire, being stuck in cobwebs/berries,
+// entities we have), portals, fire blocks, being stuck in berries,
 // and the step-by-step inside-block walk (entityInside is applied to the blocks
 // the final box touches).
 
@@ -13,6 +17,7 @@ import { collideBoundingBox, findSupportingBlock } from '../phys/Collision.js';
 import { BlockPos } from '../core/BlockPos.js';
 import { JavaRandom } from '../core/JavaRandom.js';
 import { SOUTH, WEST, NORTH, EAST } from '../core/Direction.js';
+import { getFluidState, getFlow, normalize } from '../level/Fluids.js';
 
 /** Direction.from2DDataValue order */
 const BY_2D = [SOUTH, WEST, NORTH, EAST];
@@ -64,7 +69,128 @@ export class Entity {
     this.eyeHeight = f(this.height * 0.85);
     /** Entity.random: every entity has its own (seeded from the id here, so runs repeat) */
     this.random = new JavaRandom(BigInt(this.id) * 0x9E3779B97F4A7C15n);
+    this.firstTick = true;
+    this.wasTouchingWater = false;
+    /** EntityFluidInteraction trackers: highest fluid height per fluid type id */
+    this.fluidTrackers = new Map();
+    this.fluidCurrents = null;
+    /** Entity.remainingFireTicks starts at -getFireImmuneTicks() */
+    this.remainingFireTicks = -1;
   }
+
+  // ---- fluids and fire ----------------------------------------------------------------
+
+  isPushedByFluid() { return true; }
+  fireImmune() { return false; }
+  isOnFire() { return !this.fireImmune() && this.remainingFireTicks > 0; }
+  /** Entity.hurtServer: only entities with health react (items). */
+  hurtServer(damageTypeTag, damage) { return false; }
+
+  /** Entity.getFluidInteractionBox */
+  getFluidInteractionBox() { return this.box.deflate(0.001); }
+
+  /** Height of the fluid ('water' / 'lava') above the bottom of the box, from the last update. */
+  getFluidHeight(kind) {
+    let height = 0;
+    for (const t of this.fluidTrackers.values()) if (t.kind === kind && t.height > height) height = t.height;
+    return height;
+  }
+  isInWater() { return this.wasTouchingWater; }
+  isInLava() { return !this.firstTick && this.getFluidHeight('lava') > 0; }
+
+  /** EntityFluidInteraction.update: fluid heights and the currents of the fluids the box is in. */
+  updateFluidTrackers(ignoreCurrent) {
+    // Tracker.reset: a tracker that saw no fluid last time is dropped
+    for (const [id, t] of this.fluidTrackers) {
+      if (t.height === 0) this.fluidTrackers.delete(id); else t.height = 0;
+    }
+    const currents = { water: { height: 0, acc: [0, 0, 0], count: 0 }, lava: { height: 0, acc: [0, 0, 0], count: 0 } };
+    this.fluidCurrents = currents;
+    const box = this.getFluidInteractionBox();
+    const x0 = Math.floor(box.minX), y0 = Math.floor(box.minY), z0 = Math.floor(box.minZ);
+    const x1 = Math.ceil(box.maxX) - 1, y1 = Math.ceil(box.maxY) - 1, z1 = Math.ceil(box.maxZ) - 1;
+    const entityY = this.box.minY;
+    const level = this.level;
+    let lastType = null, tracker = null, current = null;
+    for (let x = x0; x <= x1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        for (let z = z0; z <= z1; z++) {
+          const pos = new BlockPos(x, y, z);
+          const fs = getFluidState(level, pos);
+          if (fs.isEmpty()) continue;
+          const fluidTop = y + fs.getHeight(level, pos);
+          if (fluidTop < box.minY) continue;
+          if (fs.type !== lastType) {
+            lastType = fs.type;
+            tracker = this.fluidTrackers.get(fs.type.id);
+            if (!tracker) this.fluidTrackers.set(fs.type.id, (tracker = { kind: fs.type.kind, height: 0 }));
+            if (!ignoreCurrent) current = currents[fs.type.kind];
+          }
+          tracker.height = Math.max(fluidTop - entityY, tracker.height);
+          if (current) {
+            let flow = getFlow(level, pos, fs);
+            current.height = Math.max(tracker.height, current.height);
+            if (current.height < 0.4) flow = flow.map(v => v * current.height);
+            current.acc = [current.acc[0] + flow[0], current.acc[1] + flow[1], current.acc[2] + flow[2]];
+            current.count++;
+          }
+        }
+      }
+    }
+    return lastType !== null;
+  }
+
+  /** EntityFluidInteraction.CurrentAccumulator.applyTo (non-player: the normalized sum). */
+  applyCurrent(kind, scale) {
+    const c = this.fluidCurrents?.[kind];
+    if (!c || c.count === 0) return;
+    const a = c.acc;
+    if (a[0] * a[0] + a[1] * a[1] + a[2] * a[2] < f(1e-5)) return;
+    let impulse = normalize(a).map(v => v * scale);
+    const old = this.deltaMovement;
+    if (Math.abs(old[0]) < 0.003 && Math.abs(old[2]) < 0.003
+      && Math.sqrt(impulse[0] * impulse[0] + impulse[1] * impulse[1] + impulse[2] * impulse[2]) < 0.0045000000000000005) {
+      impulse = normalize(impulse).map(v => v * 0.0045000000000000005);
+    }
+    this.setDeltaMovement(old[0] + impulse[0], old[1] + impulse[1], old[2] + impulse[2]);
+  }
+
+  /** Entity.updateFluidInteraction */
+  updateFluidInteraction() {
+    const pushed = this.isPushedByFluid();
+    const inAnyFluid = this.updateFluidTrackers(!pushed);
+    const inWater = this.getFluidHeight('water') > 0;
+    const inLava = this.getFluidHeight('lava') > 0;
+    if (inWater) this.fallDistance = 0;
+    this.wasTouchingWater = inWater;
+    if (pushed) {
+      if (inWater) this.applyCurrent('water', 0.014);
+      if (inLava) this.applyCurrent('lava', 0.0023333333333333335);
+    }
+    return inAnyFluid;
+  }
+
+  /** Entity.baseTick (the parts non-living entities need). */
+  baseTick() {
+    this.updateFluidInteraction();
+    if (this.remainingFireTicks > 0) {
+      if (this.fireImmune()) {
+        this.clearFire();
+      } else {
+        if (this.remainingFireTicks % 20 === 0 && !this.isInLava()) this.hurtServer('is_fire', 1); // onFire
+        this.remainingFireTicks--;
+      }
+    }
+    if (this.isInLava()) this.fallDistance = f(this.fallDistance * 0.5);
+    this.checkBelowWorld();
+    this.firstTick = false;
+  }
+
+  clearFire() { this.remainingFireTicks = Math.min(0, this.remainingFireTicks); }
+  /** Entity.igniteForTicks */
+  igniteForTicks(ticks) { if (this.remainingFireTicks < ticks) this.remainingFireTicks = ticks; }
+  lavaIgnite() { if (!this.fireImmune()) this.igniteForTicks(300); }
+  lavaHurt() { if (!this.fireImmune()) this.hurtServer('is_fire', 4); }
 
   /** instanceof by vanilla class name, e.g. isA('AbstractMinecart'). */
   isA(name) { return this.constructor.classes.includes(name); }
@@ -351,9 +477,16 @@ export class Entity {
     return here === 1 ? R.getSpeedFactor(this.level.getBlockState(this.getBlockPosBelowThatAffectsMyMovement())) : here;
   }
 
-  /** Entity.applyEffectsFromBlocks: stepOn the block below, entityInside the blocks touched. */
+  /**
+   * Entity.applyEffectsFromBlocks: stepOn the block below, entityInside the
+   * blocks touched, then the fluids touched (lava: ignite then hurt; water:
+   * extinguish), applied in InsideBlockEffectType order.
+   */
   applyEffectsFromBlocks() {
     const L = this.level;
+    if (this.removed || this.noPhysics) return;
+    const previousFireTicks = this.remainingFireTicks;
+    let lava = false, water = false;
     if (this.onGround) {
       const pos = this.getOnPosLegacy();
       const state = L.getBlockState(pos);
@@ -365,9 +498,19 @@ export class Entity {
         for (let z = Math.floor(b.minZ); z <= Math.floor(b.maxZ); z++) {
           const pos = new BlockPos(x, y, z);
           const state = L.getBlockState(pos);
-          if (!L.registry.isAir(state)) L.blockOf(state).entityInside?.(state, L, pos, this);
+          if (L.registry.isAir(state)) continue;
+          L.blockOf(state).entityInside?.(state, L, pos, this);
+          if (this.removed) return;
+          if (L.registry.hasFluid(state)) {
+            const fs = getFluidState(L, pos);
+            if (b.minY <= y + fs.getHeight(L, pos)) { if (fs.isLava()) lava = true; else water = true; }
+          }
         }
       }
     }
+    if (lava) { this.lavaIgnite(); if (!this.removed) this.lavaHurt(); }
+    if (water && !this.removed) this.clearFire();
+    const wasIgnitedThisTick = this.remainingFireTicks > previousFireTicks;
+    if (!this.isOnFire() && !wasIgnitedThisTick) this.remainingFireTicks = -1;
   }
 }

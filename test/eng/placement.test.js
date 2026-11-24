@@ -66,3 +66,32 @@ test('pick block gives the item', () => {
   assert.equal(e.itemForBlock(2, 1, 1), 'minecraft:redstone_torch');
   assert.equal(e.itemForBlock(0, 0, 0), 'minecraft:stone');
 });
+
+test('previewPlacement shows what placeItem would place, without changing anything', () => {
+  const cases = [
+    [0, 0, 0, UP, 'repeater', lookEast],
+    [0, 0, 0, UP, 'redstone', lookDown],
+    [0, 0, 0, UP, 'observer', lookEast],
+    [0, 0, 0, UP, 'oak_slab', lookDown, [0.5, 1, 0.5]],
+  ];
+  for (const [x, y, z, face, item, look, click] of cases) {
+    const e = makeEngine();
+    const preview = e.previewPlacement(x, y, z, face, item, look, click);
+    assert.ok(preview, item);
+    assert.equal(e.drainChanges().length, 0, `${item}: the preview changes no block`);
+    const at = e.placeItem(x, y, z, face, item, look, click);
+    assert.deepEqual([preview.x, preview.y, preview.z], [at.x, at.y, at.z], item);
+    assert.equal(preview.state, e.getState(at.x, at.y, at.z), item);
+  }
+});
+
+test('previewPlacement: nothing for non-block items, clicks that use the block, or unsupported spots', () => {
+  const e = makeEngine();
+  assert.equal(e.previewPlacement(0, 0, 0, UP, 'stick', lookDown), null);
+  e.place(1, 1, 0, 'lever[face=floor,facing=north,powered=false]');
+  assert.equal(e.previewPlacement(1, 1, 0, UP, 'stone', lookDown), null, 'a right click flips the lever');
+  assert.ok(e.previewPlacement(1, 1, 0, UP, 'stone', lookDown, null, { sneaking: true }), 'sneaking places against it');
+  e.place(2, 1, 0, 'glass');
+  assert.equal(e.previewPlacement(2, 1, 0, UP, 'redstone_torch', lookDown)?.state, e.state('redstone_torch'));
+  assert.equal(e.previewPlacement(0, 0, 3, DOWN, 'redstone', [0, 1, 0]), null, 'dust under the floor cannot survive');
+});

@@ -123,7 +123,7 @@ export class Block {
     let newState = state;
     for (const direction of UPDATE_SHAPE_ORDER) {
       const neighbourPos = pos.relative(direction);
-      newState = level.blockOf(newState).updateShape(newState, level, pos, direction, neighbourPos, level.getBlockState(neighbourPos));
+      newState = level.updateShapeOf(newState, pos, direction, neighbourPos, level.getBlockState(neighbourPos));
     }
     return newState;
   }

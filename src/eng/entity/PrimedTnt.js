@@ -4,7 +4,8 @@
 // (angle from the level random) and 0.2 up, fuse 80. Each tick: gravity 0.04,
 // move, block effects, drag 0.98 (and 0.7 / -0.5 on the ground), then the fuse
 // counts down; at 0 it is removed and explodes with power 4 at
-// y + 0.98 * 0.0625.
+// y + 0.98 * 0.0625, else fluid currents push it. In water its explosion
+// breaks no blocks (the water around the centre has resistance 100).
 
 import { Entity } from './Entity.js';
 import { explode } from '../level/Explosion.js';
@@ -56,6 +57,8 @@ export class PrimedTnt extends Entity {
     if (fuse <= 0) {
       this.discard();
       this.explode();
+    } else {
+      this.updateFluidInteraction(); // water currents carry TNT
     }
   }
 

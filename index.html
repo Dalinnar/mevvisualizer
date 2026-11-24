@@ -24,11 +24,13 @@
         <!-- ── File ── -->
         <div class="file-input-section" id="file-drop-area">
           <span class="drop-icon">📂</span>
-          <span class="drop-text"><b>Drop a .litematic here</b><small>or click to browse</small></span>
-          <input id="file-input" type="file" accept=".litematic">
+          <span class="drop-text"><b>Drop a .litematic here</b><small>or click to browse · several files are joined into one</small></span>
+          <input id="file-input" type="file" accept=".litematic" multiple>
         </div>
         <div class="file-actions">
           <button id="download-litematic" class="btn-primary">📦 Download litematic</button>
+          <button id="add-litematic" title="Add the regions of other litematics to the loaded one, placed next to it">➕ Add litematic</button>
+          <input id="add-file-input" type="file" accept=".litematic" multiple hidden>
           <div class="button-row">
             <button id="download-materials">🧱 Materials</button>
             <button id="clear-button">🗑️ Clear</button>
@@ -352,10 +354,11 @@
       e.preventDefault();
       fileDropArea.classList.remove('hover');
 
+      // Several dropped files are joined into one litematic (see mergeLitematic.js).
       const files = e.dataTransfer.files;
       if (files.length > 0) {
         const dataTransfer = new DataTransfer();
-        dataTransfer.items.add(files[0]);
+        for (const file of files) dataTransfer.items.add(file);
         fileInput.files = dataTransfer.files;
         fileInput.dispatchEvent(new Event('change'));
       }
