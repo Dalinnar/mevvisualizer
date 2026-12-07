@@ -498,6 +498,32 @@ async function init() {
     }
   }
 
+  // Downloads a JSON listing every region on screen (unsaved moves included):
+  // its name, the min corner of its box and its size in blocks, sorted by
+  // position so neighbours end up next to each other.
+  function exportRegionsJson() {
+    const regions = currentActiveRoot?.get("Regions");
+    if (!regions) return alert("No structure loaded!");
+
+    const list = [...regions.keys()].map(name => {
+      const entry = regions.get(name);
+      const pos = readRegionVec(entry, "Position"), size = readRegionVec(entry, "Size");
+      // A negative size grows towards -axis and still includes the Position
+      // block (same as region.js, which is what gets drawn).
+      const min = a => pos[a] + (size[a] >= 0 ? 0 : size[a] + 1);
+      return {
+        name,
+        position: { x: min('x'), y: min('y'), z: min('z') },
+        size: { x: Math.abs(size.x), y: Math.abs(size.y), z: Math.abs(size.z) },
+      };
+    });
+    list.sort((a, b) => a.position.y - b.position.y || a.position.z - b.position.z
+      || a.position.x - b.position.x || a.name.localeCompare(b.name));
+
+    const json = JSON.stringify({ file: getSourceFileName(), regions: list }, null, 2);
+    saveFile(new Blob([json], { type: 'application/json' }), `${getSourceBaseName()}_regions.json`);
+  }
+
   // Recomputes EnclosingSize from the actual bounding box of every remaining
   // region (same math as manualStackMulti's patch step), so a downloaded
   // litematic stays consistent after moving/deleting regions via keyboard.
@@ -713,9 +739,9 @@ async function init() {
   function probeManualSize(cycles, gap = readClusterGap()) {
     // Clusters and gap are part of the key: the same file gives different
     // sizes when they change.
-    const key = `m|${cycles}|${gap}|${JSON.stringify(clusters)}`;
+    const key = `m|${cycles}|${gap}|${readAddCycles()}|${JSON.stringify(clusters)}`;
     return memoProbe(key, () => {
-      const plans = planClusters(getOriginalRegionWorlds(), clusters, cycles, gap);
+      const plans = planClusters(getOriginalRegionWorlds(), clusters, cycles, gap, readAddCycles());
       return readEnclosing(stackClusters(parseOriginal(), plans).nbt.root);
     });
   }
@@ -1074,6 +1100,8 @@ async function init() {
   const clusterName = i => (i < 26 ? String.fromCharCode(65 + i) : `C${i + 1}`);
   const readCycles = () => Math.max(1, parseInt(document.getElementById('stack-count').value, 10) || 1);
   const readClusterGap = () => Math.max(0, parseInt(document.getElementById('cluster-gap').value, 10) || 0);
+  // "Keep existing steps": cycles are added to the Steps the file already has.
+  const readAddCycles = () => document.getElementById('stack-add-cycles').checked;
   const ROLE_ORDER = ['region', 'step', 'cap'];
   const ROLE_COLOR = { region: REGION_COLOR, step: STEP_COLOR, cap: CAP_COLOR };
 
@@ -1081,7 +1109,7 @@ async function init() {
   function currentPlans() {
     if (!originalBuffer || !clusters.length) return null;
     try {
-      return planClusters(getOriginalRegionWorlds(), clusters, readCycles(), readClusterGap());
+      return planClusters(getOriginalRegionWorlds(), clusters, readCycles(), readClusterGap(), readAddCycles());
     } catch (err) {
       console.error('Failed to plan clusters:', err);
       return null;
@@ -1288,7 +1316,7 @@ async function init() {
     }
 
     syncConfigToUrl();
-    const config = encodeStackConfig(clusters, readCycles(), readClusterGap());
+    const config = encodeStackConfig(clusters, readCycles(), readClusterGap(), readAddCycles());
 
     const copy = navigator.clipboard?.writeText(config) ?? Promise.reject();
     copy.then(() => {
@@ -1317,6 +1345,7 @@ async function init() {
     activeCluster = 0;
     document.getElementById('stack-count').value = decoded.cycles;
     document.getElementById('cluster-gap').value = decoded.gap;
+    document.getElementById('stack-add-cycles').checked = decoded.add;
     renderClusterList();
     updateManualStatus();
     if (!hasStackableCluster()) return false;
@@ -1331,7 +1360,7 @@ async function init() {
   function syncConfigToUrl() {
     if (!clusters.length) return;
 
-    const config = encodeStackConfig(clusters, readCycles(), readClusterGap());
+    const config = encodeStackConfig(clusters, readCycles(), readClusterGap(), readAddCycles());
 
     const url = new URL(window.location.href);
     url.searchParams.set('config', config);
@@ -1793,6 +1822,7 @@ async function init() {
   };
   document.getElementById('stack-count').addEventListener('change', onStackSettingChange);
   document.getElementById('cluster-gap').addEventListener('change', onStackSettingChange);
+  document.getElementById('stack-add-cycles').addEventListener('change', onStackSettingChange);
 
   // −/+ buttons next to number inputs (Cycles, Cluster gap): data-step-target
   // names the input, data-delta the amount.
@@ -1823,6 +1853,7 @@ async function init() {
   });
   document.getElementById('manual-copy-link').addEventListener('click', () => copyManualStackingConfig());
   document.getElementById('save-region-edits').addEventListener('click', () => saveRegionEditsAsOriginal());
+  document.getElementById('export-regions-json').addEventListener('click', () => exportRegionsJson());
 
   document.getElementById('clone-confirm').addEventListener('click', () => performClone());
   document.getElementById('clone-cancel').addEventListener('click', () => closeCloneGui());
@@ -2270,6 +2301,7 @@ async function init() {
     loadedSourceName = '';
     document.getElementById('stack-count').value = 1;
     document.getElementById('cluster-gap').value = 0;
+    document.getElementById('stack-add-cycles').checked = false;
     document.getElementById('version-controls').style.display = 'none';
     document.getElementById('version-override').value = '';
     document.getElementById('manual-status').textContent = '';

@@ -181,13 +181,17 @@ function buildArms(worlds, steps, caps) {
 //   arms:     one per step block: { steps, caps, axis, dir, capGap, stride,
 //             count, growth } — grows from its steps toward its caps;
 //             count = LCM of strides on the same axis / stride × cycles,
-//             growth = (count − 1) × stride
+//             growth = (count − 1) × stride.
+//             With `addCycles` the Step that is already there is kept on top
+//             of that (count is one more), so every arm grows by exactly
+//             LCM × cycles — for a file that already works at its size, where
+//             only whole cycles keep the Caps of different rows lined up.
 //   shift:    { x, y, z } the whole cluster is moved by
 //   pushedBy: { "<key>": { by: clusterIndex, amount } } for explaining moves
 //   gapSides: axes this cluster gets pushed along by the cluster gap (even
 //             when the gap is 0 — tells which axes the gap controls)
 //   warnings: strings
-export function planClusters(worlds, clusters, cycles = 1, clusterGap = 0) {
+export function planClusters(worlds, clusters, cycles = 1, clusterGap = 0, addCycles = false) {
   const safeCycles = Math.max(1, cycles);
   const gap = Math.max(0, clusterGap);
 
@@ -230,7 +234,8 @@ export function planClusters(worlds, clusters, cycles = 1, clusterGap = 0) {
   const lcmByAxis = {};
   for (const arm of allArms) lcmByAxis[arm.axis] = lcmByAxis[arm.axis] ? lcm(lcmByAxis[arm.axis], arm.stride) : arm.stride;
   for (const arm of allArms) {
-    arm.count = Math.max(1, Math.round((lcmByAxis[arm.axis] / arm.stride) * safeCycles));
+    const copies = Math.round((lcmByAxis[arm.axis] / arm.stride) * safeCycles);
+    arm.count = addCycles ? 1 + copies : Math.max(1, copies);
     arm.growth = (arm.count - 1) * arm.stride;
   }
 
@@ -368,14 +373,16 @@ export function stackClusters(nbt, plans) {
 //
 // Encodes clusters + cycles + cluster gap into a compact, URL-safe base64
 // string used as the `config` query parameter (alongside `ext_link`).
-// Copy counts aren't stored — they're re-derived on load. Older configs
+// `add` is only written when cycles are added to the Steps already there (see
+// planClusters). Copy counts aren't stored — they're re-derived on load. Older configs
 // made of Step/Cap pairs still decode: each pair becomes a cluster.
 
-export function encodeStackConfig(clusters, cycles = 1, clusterGap = 0) {
+export function encodeStackConfig(clusters, cycles = 1, clusterGap = 0, addCycles = false) {
   const json = JSON.stringify({
     v: 2,
     cycles,
     gap: clusterGap,
+    ...(addCycles ? { add: 1 } : {}),
     clusters: clusters.map(c => {
       const out = {};
       for (const [key, role] of [['r', 'region'], ['s', 'step'], ['c', 'cap']]) {
@@ -426,6 +433,7 @@ export function decodeStackConfig(str) {
       clusters,
       cycles: Math.max(1, parseInt(parsed.cycles, 10) || 1),
       gap: Math.max(0, parseInt(parsed.gap, 10) || 0),
+      add: !!parsed.add,
     };
   } catch (err) {
     console.error('Failed to decode stacking config:', err);

@@ -83,6 +83,12 @@
               </div>
             </div>
 
+            <label class="switch-row" id="stack-add-cycles-row" title="For a file that already works at its size: every cycle is added to the Steps it already has, so the Caps of rows with different step sizes stay lined up. Mark one Step per row and leave its other copies as Region.">
+              <input type="checkbox" id="stack-add-cycles">
+              <span class="switch"></span>
+              Keep existing steps
+            </label>
+
             <div id="manual-stack-controls">
               <div class="selection-box">
                 <div class="manual-selected empty" id="manual-selected">
@@ -124,6 +130,7 @@
               <span><span class="hud-key">Del</span> delete</span>
             </div>
             <button id="save-region-edits" disabled>💾 Save region edits</button>
+            <button id="export-regions-json" title="Download a JSON file with the name, position and size of every region">📄 Regions JSON</button>
             <div id="region-edit-status" class="status-line"></div>
           </div>
         </details>
