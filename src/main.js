@@ -4,6 +4,7 @@ import { loadBlockData, ResourceLoader } from './resources.js';
 import { StructureBuilder } from './structure.js';
 import { openMaterialsDialog, loadItemCatalog, computeMaterialsFromCounts, decorateMaterials, materialIconStyle, describeStacks } from './materials.js';
 import { DoubleRangeSlider } from './slider.js';
+import { detectMode, sidebarLayout, applySidebarLayout } from './sidebarMode.js';
 import { FastStructureRenderer } from './chunkMesher.js';
 import { SimBridge } from './sim/SimBridge.js';
 import { ContainerDialog } from './sim/ContainerDialog.js';
@@ -336,6 +337,12 @@ function matchViewPreset(x, y) {
 }
 
 async function init() {
+  // How the page was opened decides the sidebar; applied before the block
+  // assets load so a viewer link never flashes the editing tools.
+  let uiMode = detectMode(new URLSearchParams(window.location.search));
+  let extLinkPending = !!new URLSearchParams(window.location.search).get('ext_link');
+  applySidebarLayout(sidebarLayout(uiMode, false, extLinkPending));
+
   const blockData = await loadBlockData();
   const resourceLoader = new ResourceLoader();
   let showGrid = true;
@@ -394,13 +401,35 @@ async function init() {
     // and the player's inventory/hotbar (created when a simulation starts).
     containerDialog = null, lecternDialog = null, playerInventory = null;
 
-  // Shows/hides every panel section that only makes sense once a litematic
-  // is loaded (region editing, stacking, size).
-  function showRegionEditControls(show) {
-    for (const id of ['region-edit-controls', 'stacking-section', 'size-section']) {
-      document.getElementById(id).style.display = show ? 'block' : 'none';
-    }
+  // Lays the sidebar out for the current mode (see sidebarMode.js).
+  function refreshSidebar() {
+    const layout = sidebarLayout(uiMode, !!currentBuilder, extLinkPending);
+    applySidebarLayout(layout);
+    if (layout.autoHide) window.mevPanel?.armAutoHide();
   }
+
+  // Name and author from the litematic's Metadata ('' when missing).
+  function readMeta() {
+    const meta = currentActiveRoot?.get?.('Metadata') ?? originalNbt?.root?.get?.('Metadata');
+    const str = key => { const t = meta?.get?.(key); return (t?.getAsString?.() ?? t?.value ?? '').toString().trim(); };
+    return { name: str('Name'), author: str('Author') };
+  }
+
+  function updateFileCard(w, h, d) {
+    const { name, author } = readMeta();
+    document.getElementById('file-card-name').textContent = name || getSourceBaseName();
+    document.getElementById('file-card-author').textContent = author ? `by ${author}` : '';
+    document.getElementById('file-card-size').textContent = `${w} × ${h} × ${d} blocks`;
+  }
+
+  document.getElementById('viewer-layers-btn').addEventListener('click', e => {
+    e.currentTarget.blur();
+    document.getElementById('tutorial-toggle').click();
+  });
+  document.getElementById('edit-mode-btn').addEventListener('click', () => {
+    uiMode = 'workbench';
+    refreshSidebar();
+  });
 
   function updateSaveEditsButton() {
     const btn = document.getElementById('save-region-edits');
@@ -1269,20 +1298,6 @@ async function init() {
     });
   }
 
-  // With a preloaded config, the Size card is moved up right under the
-  // download buttons, so everything needed to resize and download is
-  // visible without scrolling. Otherwise it sits in its normal spot at
-  // the bottom of the panel.
-  const sizeSection = document.getElementById('size-section');
-  const sizeSectionHome = { parent: sizeSection.parentNode, next: sizeSection.nextSibling };
-  function placeSizeSectionAtTop(top) {
-    if (top) {
-      document.querySelector('.file-actions').after(sizeSection);
-    } else {
-      sizeSectionHome.parent.insertBefore(sizeSection, sizeSectionHome.next);
-    }
-  }
-
   // If the URL has a `config` parameter, restores it onto whatever file was
   // just loaded (regardless of whether it came from ?ext_link= or a manual
   // upload) and applies it immediately. Returns true if a config was found
@@ -1293,8 +1308,9 @@ async function init() {
     const decoded = configParam ? decodeStackConfig(configParam) : null;
     if (configParam && !decoded) {
       console.warn('Failed to parse manual stacking config from URL; showing the plain structure.');
+      // A broken link must not leave the stacking layout with nothing to stack.
+      if (uiMode === 'stack') uiMode = currentExtLink ? 'viewer' : 'workbench';
     }
-    placeSizeSectionAtTop(!!decoded);
     if (!decoded) return false;
 
     clusters = decoded.clusters;
@@ -1331,6 +1347,12 @@ async function init() {
     window.history.replaceState({}, '', url.toString());
   }
 
+  function saveFile(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    Object.assign(document.createElement('a'), { href: url, download: filename }).click();
+    URL.revokeObjectURL(url);
+  }
+
   function downloadLitematic(nbtFile, filename = 'stacked.litematic') {
     try {
       const versionInput = document.getElementById('version-override');
@@ -1347,11 +1369,7 @@ async function init() {
       }
 
       nbtFile.compression = 'gzip';
-      const data = nbtFile.write();
-      const blob = new Blob([data], { type: 'application/octet-stream' });
-      const url = URL.createObjectURL(blob);
-      Object.assign(document.createElement('a'), { href: url, download: filename }).click();
-      URL.revokeObjectURL(url);
+      saveFile(new Blob([nbtFile.write()], { type: 'application/octet-stream' }), filename);
     } catch (err) {
       console.error(err);
       alert("Failed to export litematic.");
@@ -1464,7 +1482,8 @@ async function init() {
     currentStructure = null;
     currentRenderer = renderer;
     currentRegions = regions;
-    document.getElementById('sim-section').style.display = '';
+    updateFileCard(w, h, d);
+    refreshSidebar();
 
     // Built once here (not inside the render callback), so region boxes are
     // reused across every frame instead of being rebuilt each render.
@@ -1677,7 +1696,6 @@ async function init() {
     syncVersionInput(nbt);
     hasUnsavedRegionEdits = false;
     updateSaveEditsButton();
-    showRegionEditControls(true);
 
     // A `config` parameter means a manual stacking configuration should be
     // restored onto this file — regardless of whether it came via ?ext_link=
@@ -2240,11 +2258,9 @@ async function init() {
     hasUnsavedRegionEdits = false;
     updateSaveEditsButton();
     closeCloneGui();
-    showRegionEditControls(false);
     stopSimulation();
     currentRegions = null;
-    document.getElementById('sim-section').style.display = 'none';
-    placeSizeSectionAtTop(false);
+    refreshSidebar();
     renderClusterList();
     updateManualStatus();
     clearConfigFromUrl();
@@ -2280,13 +2296,12 @@ async function init() {
 
   document.getElementById('download-materials').addEventListener('click', () => {
     if (!currentBuilder) return alert("No structure loaded!");
-    const meta = currentActiveRoot?.get?.('Metadata') ?? originalNbt?.root?.get?.('Metadata');
-    const str = key => { const t = meta?.get?.(key); return (t?.getAsString?.() ?? t?.value ?? '').toString().trim(); };
+    const { name, author } = readMeta();
     const b = currentBuilder.getActualBounds();
     const fileName = getSourceFileName();
     openMaterialsDialog(currentBuilder, {
-      name: str('Name'),
-      author: str('Author'),
+      name,
+      author,
       fileName,
       size: [b.maxX - b.minX + 1, b.maxY - b.minY + 1, b.maxZ - b.minZ + 1],
     });
@@ -2332,6 +2347,12 @@ async function init() {
   });
 
   document.getElementById('download-litematic').addEventListener('click', () => {
+    // The viewer cannot edit, so it hands out the file exactly as it came.
+    if (uiMode === 'viewer' && originalBuffer) {
+      saveFile(new Blob([originalBuffer]), `${getSourceBaseName()}.litematic`);
+      return;
+    }
+
     // Stacking produces its own dedicated NbtFile in
     // lastStackedNbt — prefer that when present. Otherwise, fall back to
     // whatever's actually on screen (the original load, or any moves/
@@ -2463,7 +2484,6 @@ async function init() {
     updateManualStatus();
     hasUnsavedRegionEdits = false;
     updateSaveEditsButton();
-    showRegionEditControls(true);
 
     // If the URL already carries a manual stacking `config` (e.g. the page
     // was opened via a shared link but the litematic itself had to be
@@ -2474,7 +2494,13 @@ async function init() {
   });
 
   // ── Auto-load from URL param if present ───────────────────────────────────
-  await loadFromExtLink();
+  try {
+    await loadFromExtLink();
+  } finally {
+    // If it failed, this brings back the drop area to add the file by hand.
+    extLinkPending = false;
+    refreshSidebar();
+  }
 }
 
 init();

@@ -27,7 +27,14 @@
           <span class="drop-text"><b>Drop a .litematic here</b><small>or click to browse · several files are joined into one</small></span>
           <input id="file-input" type="file" accept=".litematic" multiple>
         </div>
-        <div class="file-actions">
+        <!-- Which of the parts below show, and in what order, depends on how the
+             page was opened: see src/sidebarMode.js. -->
+        <div class="file-card" id="file-card" hidden>
+          <b id="file-card-name"></b>
+          <span id="file-card-author"></span>
+          <span id="file-card-size"></span>
+        </div>
+        <div class="file-actions" id="file-actions" hidden>
           <button id="download-litematic" class="btn-primary">📦 Download litematic</button>
           <button id="add-litematic" title="Add the regions of other litematics to the loaded one, placed next to it">➕ Add litematic</button>
           <input id="add-file-input" type="file" accept=".litematic" multiple hidden>
@@ -37,8 +44,8 @@
           </div>
         </div>
 
-        <!-- ── Size (moved right under the downloads when a config is preloaded) ── -->
-        <details class="panel-section" id="size-section" style="display:none;" open>
+        <!-- ── Size ── -->
+        <details class="panel-section" id="size-section" hidden open>
           <summary class="section-title">Size <span class="unit">blocks</span></summary>
           <div class="section-body">
             <div id="enclosing-size-display" class="size-grid"></div>
@@ -46,8 +53,12 @@
           </div>
         </details>
 
+        <button id="viewer-layers-btn" type="button" title="Build it layer by layer: step through the layers one at a time" hidden>🪜 Layer by layer</button>
+
+        <h2 class="group-heading" id="build-heading" hidden>Build</h2>
+
         <!-- ── Stacking ── -->
-        <details class="panel-section" id="stacking-section" style="display:none;" open>
+        <details class="panel-section" id="stacking-section" hidden open>
           <summary class="section-title">Stacking</summary>
           <div class="section-body">
             <p class="hint" id="stack-mode-hint">Click a region in the 3D view, then add it to a cluster as
@@ -102,7 +113,7 @@
         </details>
 
         <!-- ── Regions ── -->
-        <details class="panel-section" id="region-edit-controls" style="display:none;">
+        <details class="panel-section" id="region-edit-controls" hidden>
           <summary class="section-title">Edit regions</summary>
           <div class="section-body">
             <p class="hint">Click a region in the 3D view to select it, then:</p>
@@ -117,8 +128,15 @@
           </div>
         </details>
 
+        <details class="panel-section" id="advanced-section" hidden>
+          <summary class="section-title">Advanced</summary>
+          <div class="section-body" id="advanced-body"></div>
+        </details>
+
+        <h2 class="group-heading" id="explore-heading" hidden>Explore</h2>
+
         <!-- ── Redstone simulation ── -->
-        <details class="panel-section" id="sim-section" style="display:none;">
+        <details class="panel-section" id="sim-section" hidden>
           <summary class="section-title">Redstone simulation <span class="sim-badge">beta</span></summary>
           <div class="section-body">
             <label class="switch-row">
@@ -158,9 +176,9 @@
         </details>
 
         <!-- ── View ── -->
-        <details class="panel-section">
+        <details class="panel-section" id="view-section" hidden>
           <summary class="section-title">View</summary>
-          <div class="section-body">
+          <div class="section-body" id="view-body">
             <label class="switch-row">
               <input type="checkbox" id="toggle-grid" checked>
               <span class="switch"></span>
@@ -171,6 +189,7 @@
               <span class="switch"></span>
               Region boxes
             </label>
+            <div class="view-edit" id="view-edit">
             <label class="switch-row" title="Click a region in the 3D view to select it (for Edit regions and Stacking). Turns on by itself when you open Edit regions.">
               <input type="checkbox" id="toggle-region-select">
               <span class="switch"></span>
@@ -181,12 +200,15 @@
               <span class="switch"></span>
               Highlight cluster regions
             </label>
+            </div>
             <div id="version-controls" style="display:none;">
               <label for="version-override">NBT version</label>
               <input id="version-override" type="number" min="1" max="99">
             </div>
           </div>
         </details>
+
+        <button id="edit-mode-btn" type="button" title="Show the stacking and region editing tools for this file" hidden>✏️ Edit / stack this file</button>
 
       </div>
       <script src="https://unpkg.com/pako@2.1.0/dist/pako.min.js"></script>
@@ -380,13 +402,14 @@
         setPanelClosed(!panel.classList.contains('closed'));
       });
 
-      // Auto-hide the controls panel a few seconds after the page loads, so
-      // the 3D view is unobstructed. It stays open if the person is using it:
+      // In viewer mode main.js arms this once the build is on screen: the panel
+      // hides a few seconds later so the 3D view is unobstructed. It stays open
+      // if the person is using it:
       // hovering delays the hide until the pointer leaves, and clicking or
       // focusing anything in the panel (or using the toggle) cancels it.
       const AUTO_HIDE_DELAY_MS = 4000;
       const AUTO_HIDE_AFTER_LEAVE_MS = 1200;
-      let autoHideTimer = null, autoHideCancelled = false, panelHovered = false;
+      let autoHideTimer = null, autoHideCancelled = false, autoHideArmed = false, panelHovered = false;
 
       function cancelAutoHide() {
         autoHideCancelled = true;
@@ -405,12 +428,18 @@
       panel.addEventListener('pointerenter', () => { panelHovered = true; });
       panel.addEventListener('pointerleave', () => {
         panelHovered = false;
-        if (!autoHideCancelled) scheduleAutoHide(AUTO_HIDE_AFTER_LEAVE_MS);
+        if (autoHideArmed && !autoHideCancelled) scheduleAutoHide(AUTO_HIDE_AFTER_LEAVE_MS);
       });
       panel.addEventListener('pointerdown', cancelAutoHide);
       panel.addEventListener('focusin', cancelAutoHide);
 
-      scheduleAutoHide(AUTO_HIDE_DELAY_MS);
+      window.mevPanel = {
+        armAutoHide() {
+          if (autoHideArmed) return;
+          autoHideArmed = true;
+          scheduleAutoHide(AUTO_HIDE_DELAY_MS);
+        },
+      };
 
       // ?no_controls=true (also accepts 1/yes) hides the controls panel and
       // its toggle button entirely — e.g. for embedding just the 3D view, or

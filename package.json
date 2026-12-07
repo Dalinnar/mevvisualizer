@@ -9,6 +9,7 @@
     "build:embed:esm": "esbuild src/embed.js --bundle --format=esm --outfile=dist/mevrenderer-embed.esm.js",
     "build": "npm run build:embed && npm run build:embed:esm && cp src/blocklist.json dist/blocklist.json",
     "test:eng": "node --test \"test/eng/**/*.test.js\"",
+    "test:sidebar": "node --test \"test/sidebar/**/*.test.js\"",
     "gen:eng": "node scripts/eng/gen-blocks.mjs"
   },
   "devDependencies": {
