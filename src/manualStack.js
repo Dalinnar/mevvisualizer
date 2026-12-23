@@ -306,8 +306,10 @@ export function planClusters(worlds, clusters, cycles = 1, clusterGap = 0, addCy
 // fresh parse). Regions of clusters that can't be stacked, and regions that
 // aren't in any cluster, are passed through unchanged.
 //
-// Returns { nbt, roles } where roles maps every placed region name (copies
-// included) to { cluster, role } — handy for highlighting.
+// Returns { nbt, roles, stepGroups }: roles maps every placed region name
+// (copies included) to { cluster, role } — handy for highlighting; stepGroups
+// has one { axis, stride, names } per arm listing its placed Steps, for
+// mergeStackedRegions.
 export function stackClusters(nbt, plans) {
   const root = nbt.root || nbt;
   const regions = root.get("Regions");
@@ -316,6 +318,7 @@ export function stackClusters(nbt, plans) {
   const handled = new Set(plans.filter(p => p.ok).flatMap(p => [...p.bases, ...p.steps, ...p.caps]));
   const newRegions = new Map();
   const roles = {};
+  const stepGroups = [];
 
   for (const name of names) {
     if (!handled.has(name)) newRegions.set(name, deepCloneNbtCompound(regions.get(name)));
@@ -337,11 +340,15 @@ export function stackClusters(nbt, plans) {
     for (const n of p.bases) place(n, n, p.shift, p.index, 'region');
     for (const arm of p.arms) {
       const along = k => ({ ...p.shift, [arm.axis]: p.shift[arm.axis] + k * arm.dir });
+      const names = [];
       for (const n of arm.steps) {
         for (let k = 0; k < arm.count; k++) {
-          place(k === 0 ? n : uniqueName(`${n}_${k}`), n, along(k * arm.stride), p.index, 'step');
+          const name = k === 0 ? n : uniqueName(`${n}_${k}`);
+          place(name, n, along(k * arm.stride), p.index, 'step');
+          names.push(name);
         }
       }
+      stepGroups.push({ axis: arm.axis, stride: arm.stride, names });
       for (const n of arm.caps) place(n, n, along(arm.growth), p.index, 'cap');
     }
   }
@@ -366,7 +373,7 @@ export function stackClusters(nbt, plans) {
   for (const [name, region] of newRegions) regionsCompound.set(name, region);
   root.set("Regions", regionsCompound);
 
-  return { nbt, roles };
+  return { nbt, roles, stepGroups };
 }
 
 // ── Shareable configuration ──────────────────────────────────────────────────

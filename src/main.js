@@ -15,6 +15,7 @@ const { Mesh, Quad, Vertex, Vector, ShaderProgram } = deepslate;
 const { mat4: mat4Pick, vec4: vec4Pick } = glMatrix;
 import { localToWorld, nbtNum, cloneRegionWithPosition } from './validate.js';
 import { mergeLitematics } from './mergeLitematic.js';
+import { mergeStackedRegions } from './mergeStackedRegions.js';
 import { planClusters, stackClusters, getRegionWorlds, encodeStackConfig, decodeStackConfig } from './manualStack.js';
 
 // Region names come from the uploaded file, so escape them before they go
@@ -376,7 +377,7 @@ async function init() {
     // Stacking clusters: [{ regions: [{ name, role: 'region'|'step'|'cap' }] }],
     // the one new regions get added to, and the role of every region in the
     // last stacked result (copies included) for the 3D highlights.
-    clusters = [], activeCluster = 0, lastRoles = null,
+    clusters = [], activeCluster = 0, lastRoles = null, lastStepGroups = [],
     currentExtLink = null,
     // File name shown for / used to name downloads of what is loaded (several joined files: "a+b.litematic").
     loadedSourceName = '',
@@ -1297,6 +1298,7 @@ async function init() {
 
     lastStackedNbt = result.nbt;
     lastRoles = result.roles;
+    lastStepGroups = result.stepGroups;
 
     const root = result.nbt.root || result.nbt;
     currentActiveRoot = root;
@@ -2407,8 +2409,19 @@ async function init() {
       return;
     }
 
+    // Only the saved file is joined; on screen the Steps stay separate regions.
+    let stacked = nbtToDownload;
+    if (document.getElementById('merge-stacked-regions').checked) {
+      try {
+        stacked = mergeStackedRegions(nbtToDownload, lastStepGroups);
+      } catch (err) {
+        console.error(err);
+        alert('Could not merge the stacked regions; saving them separately.');
+      }
+    }
+
     const gap = readClusterGap();
-    downloadLitematic(nbtToDownload, `${base}_stack${readCycles()}x${gap ? `_gap${gap}` : ''}.litematic`);
+    downloadLitematic(stacked, `${base}_stack${readCycles()}x${gap ? `_gap${gap}` : ''}.litematic`);
   });
 
   // ── Loading and joining litematics ───────────────────────────────────────

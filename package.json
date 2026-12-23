@@ -10,6 +10,7 @@
     "build": "npm run build:embed && npm run build:embed:esm && cp src/blocklist.json dist/blocklist.json",
     "test:eng": "node --test \"test/eng/**/*.test.js\"",
     "test:sidebar": "node --test \"test/sidebar/**/*.test.js\"",
+    "test:stacking": "node --test \"test/stacking/**/*.test.js\"",
     "gen:eng": "node scripts/eng/gen-blocks.mjs"
   },
   "devDependencies": {
