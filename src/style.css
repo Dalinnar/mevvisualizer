@@ -470,6 +470,12 @@
   word-break: break-word;
 }
 
+.selection-hud-size {
+  margin-bottom: 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
 .selection-hud-keys {
   color: var(--text-secondary, #bbb);
   font-size: 11px;

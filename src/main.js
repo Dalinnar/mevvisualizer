@@ -482,6 +482,10 @@ async function init() {
       return;
     }
     document.getElementById('selection-hud-name').textContent = regionName;
+    const b = currentBuilder?.getRegionBoundsLocal()[regionName];
+    document.getElementById('selection-hud-size').textContent = b
+      ? ['X', 'Y', 'Z'].map((axis, i) => `${axis} ${b.max[i] - b.min[i] + 1}`).join(' × ') + ' blocks'
+      : '';
     hud.classList.remove('hidden');
   }
 
