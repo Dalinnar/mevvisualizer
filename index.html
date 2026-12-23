@@ -95,6 +95,18 @@
               Merge stacked regions
             </label>
 
+            <button type="button" id="auto-detect" title="Look for regions that repeat in a row and suggest which are Steps and Caps. Nothing changes until you apply it.">🔍 Auto-detect</button>
+            <div id="auto-detect-panel" class="auto-detect-panel" hidden>
+              <div id="auto-detect-summary" class="auto-detect-summary"></div>
+              <ul id="auto-detect-arms" class="auto-detect-arms"></ul>
+              <ul id="auto-detect-notes" class="auto-detect-notes"></ul>
+              <div class="button-row">
+                <button type="button" id="auto-detect-apply" class="btn-primary">Apply</button>
+                <button type="button" id="auto-detect-flip">Flip direction</button>
+                <button type="button" id="auto-detect-cancel">Cancel</button>
+              </div>
+            </div>
+
             <div id="manual-stack-controls">
               <div class="selection-box">
                 <div class="manual-selected empty" id="manual-selected">

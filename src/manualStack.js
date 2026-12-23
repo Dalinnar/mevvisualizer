@@ -94,7 +94,7 @@ export function getRegionWorlds(nbt) {
 // ── Planning ─────────────────────────────────────────────────────────────────
 
 // Largest air gap (blocks) allowed between a Cap and the Steps it belongs to.
-const MAX_CAP_GAP = 32;
+export const MAX_CAP_GAP = 32;
 
 const linedUp = (a, b, axis) => AXES.filter(x => x !== axis).every(x => overlaps(a, b, x));
 
@@ -306,10 +306,10 @@ export function planClusters(worlds, clusters, cycles = 1, clusterGap = 0, addCy
 // fresh parse). Regions of clusters that can't be stacked, and regions that
 // aren't in any cluster, are passed through unchanged.
 //
-// Returns { nbt, roles, stepGroups }: roles maps every placed region name
+// Returns { nbt, roles, stepGroups, sources }: roles maps every placed region name
 // (copies included) to { cluster, role } — handy for highlighting; stepGroups
 // has one { axis, stride, names } per arm listing its placed Steps, for
-// mergeStackedRegions.
+// mergeStackedRegions; sources maps every placed region to the one it copies.
 export function stackClusters(nbt, plans) {
   const root = nbt.root || nbt;
   const regions = root.get("Regions");
@@ -319,6 +319,7 @@ export function stackClusters(nbt, plans) {
   const newRegions = new Map();
   const roles = {};
   const stepGroups = [];
+  const sources = {};
 
   for (const name of names) {
     if (!handled.has(name)) newRegions.set(name, deepCloneNbtCompound(regions.get(name)));
@@ -334,6 +335,7 @@ export function stackClusters(nbt, plans) {
     const pos = readVec3(entry, "Position");
     newRegions.set(name, cloneWithPosition(entry, { x: pos.x + offset.x, y: pos.y + offset.y, z: pos.z + offset.z }));
     roles[name] = { cluster, role };
+    sources[name] = src;
   };
 
   for (const p of plans.filter(p => p.ok)) {
@@ -373,18 +375,90 @@ export function stackClusters(nbt, plans) {
   for (const [name, region] of newRegions) regionsCompound.set(name, region);
   root.set("Regions", regionsCompound);
 
-  return { nbt, roles, stepGroups };
+  return { nbt, roles, stepGroups, sources };
 }
 
 // ── Shareable configuration ──────────────────────────────────────────────────
 //
-// Encodes clusters + cycles + cluster gap into a compact, URL-safe base64
-// string used as the `config` query parameter (alongside `ext_link`).
+// Encodes clusters + cycles + cluster gap into a base64 string used as the
+// `config` query parameter (alongside `ext_link`). Two formats:
+//   - named (v2): JSON with the region names. Still works if the file gains or
+//     loses other regions.
+//   - compact (v3): used when the named one is over MAX_CONFIG_LENGTH, the
+//     limit of sites that store it. Binary, with a role per region of the file
+//     instead of names, so it only fits a file with exactly the same names.
 // `add` is only written when cycles are added to the Steps already there (see
 // planClusters). Copy counts aren't stored — they're re-derived on load. Older configs
 // made of Step/Cap pairs still decode: each pair becomes a cluster.
 
-export function encodeStackConfig(clusters, cycles = 1, clusterGap = 0, addCycles = false) {
+export const MAX_CONFIG_LENGTH = 200;
+
+const COMPACT_VERSION = 3; // first byte; the JSON of older formats starts with "{"
+
+const sortedNames = names => [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+// 16-bit checksum (FNV-1a, folded) of a file's sorted region names.
+function namesChecksum(names) {
+  let h = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(JSON.stringify(names))) h = Math.imul(h ^ byte, 0x01000193);
+  return ((h >>> 16) ^ h) & 0xffff;
+}
+
+// Bytes: version, flags (1 = add), cycles, gap, cluster count (varints),
+// checksum (2), then one digit per region in name order, packed as a single
+// number in base 1 + 3 × clusters: 0 = in no cluster, else 1 + 3 × cluster + role.
+// Returns null when a cluster has a region the file doesn't.
+function encodeCompact(clusters, cycles, gap, add, regionNames) {
+  const names = sortedNames(regionNames);
+  const digits = new Map();
+  clusters.forEach((c, i) => c.regions.forEach(r => digits.set(r.name, 1 + 3 * i + ROLES.indexOf(r.role))));
+  if ([...digits.keys()].some(n => !names.includes(n))) return null;
+
+  const bytes = [COMPACT_VERSION, add ? 1 : 0];
+  for (let n of [cycles, gap, clusters.length]) {
+    for (; n > 127; n = Math.floor(n / 128)) bytes.push((n % 128) | 128);
+    bytes.push(n);
+  }
+  const sum = namesChecksum(names);
+  bytes.push(sum >> 8, sum & 255);
+  const base = BigInt(1 + 3 * clusters.length);
+  let packed = names.reduceRight((acc, n) => acc * base + BigInt(digits.get(n) ?? 0), 0n);
+  for (; packed; packed >>= 8n) bytes.push(Number(packed & 255n));
+  return btoa(String.fromCharCode(...bytes));
+}
+
+function decodeCompact(latin1, regionNames) {
+  const bytes = Array.from(latin1, c => c.charCodeAt(0));
+  let at = 2;
+  const varint = () => {
+    let n = 0;
+    for (let scale = 1; ; scale *= 128) {
+      if (at >= bytes.length) throw new Error('the config is cut short');
+      const b = bytes[at++];
+      n += (b & 127) * scale;
+      if (b < 128) return n;
+    }
+  };
+  const [cycles, gap, count] = [varint(), varint(), varint()];
+  const names = sortedNames(regionNames);
+  if ((bytes[at] << 8 | bytes[at + 1]) !== namesChecksum(names)) {
+    throw new Error('the config was made for a file with other regions');
+  }
+  let packed = bytes.slice(at + 2).reduceRight((acc, b) => (acc << 8n) | BigInt(b), 0n);
+  const base = BigInt(1 + 3 * count);
+  const clusters = Array.from({ length: count }, () => ({ regions: [] }));
+  for (const name of names) {
+    const digit = Number(packed % base);
+    packed /= base;
+    if (digit) clusters[Math.floor((digit - 1) / 3)].regions.push({ name, role: ROLES[(digit - 1) % 3] });
+  }
+  if (packed) throw new Error('the config is damaged');
+  const used = clusters.filter(c => c.regions.length);
+  return used.length ? { clusters: used, cycles: Math.max(1, cycles), gap, add: !!(bytes[1] & 1) } : null;
+}
+
+/** `regionNames`: every region of the file the config is for. */
+export function encodeStackConfig(clusters, cycles = 1, clusterGap = 0, addCycles = false, regionNames = []) {
   const json = JSON.stringify({
     v: 2,
     cycles,
@@ -403,12 +477,15 @@ export function encodeStackConfig(clusters, cycles = 1, clusterGap = 0, addCycle
   // can safely base64-encode arbitrary UTF-8 region names.
   const latin1 = encodeURIComponent(json).replace(/%([0-9A-F]{2})/g,
     (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-  return btoa(latin1);
+  const named = btoa(latin1);
+  if (encodeURIComponent(named).length <= MAX_CONFIG_LENGTH) return named;
+  return encodeCompact(clusters, cycles, clusterGap, addCycles, regionNames) ?? named;
 }
 
-export function decodeStackConfig(str) {
+export function decodeStackConfig(str, regionNames = []) {
   try {
     const latin1 = atob(str);
+    if (latin1.charCodeAt(0) === COMPACT_VERSION) return decodeCompact(latin1, regionNames);
     const json = decodeURIComponent(
       Array.from(latin1).map(c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0')).join('')
     );

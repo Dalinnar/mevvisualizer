@@ -1070,6 +1070,18 @@ button:disabled {
 /* Centred: the open sidebar covers the bottom left corner. */
 .merge-hud { left: 50%; translate: -50% 0; max-width: 360px; }
 .merge-hud .selection-hud-name { max-height: 6em; overflow-y: auto; }
+.auto-detect-panel {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px; border: 1px solid var(--accent); border-radius: 8px;
+}
+.auto-detect-panel[hidden] { display: none; }
+.auto-detect-summary { font-size: 12px; font-weight: 600; }
+.auto-detect-arms, .auto-detect-notes { margin: 0; padding: 0; list-style: none; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.auto-detect-arms:empty, .auto-detect-notes:empty { display: none; }
+.auto-detect-notes { max-height: 12em; overflow-y: auto; color: var(--text-secondary); }
+.auto-detect-notes .problem { color: var(--danger); }
+.auto-detect-panel .button-row > button { padding-left: 4px; padding-right: 4px; font-size: 11px; }
+.auto-detect-panel .button-row > button[hidden] { display: none; }
 .merge-hud-warning { margin-top: 5px; font-size: 11px; color: #f2a626; }
 .hud-btn:hover { color: #0d0e10; filter: brightness(1.15); box-shadow: none; }
 

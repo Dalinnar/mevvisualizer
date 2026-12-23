@@ -15,6 +15,7 @@ const { Mesh, Quad, Vertex, Vector, ShaderProgram } = deepslate;
 const { mat4: mat4Pick, vec4: vec4Pick } = glMatrix;
 import { localToWorld, nbtNum, cloneRegionWithPosition } from './validate.js';
 import { mergeLitematics } from './mergeLitematic.js';
+import { analyzeRegions, describeSuggestion, suggestStacking } from './autoStack.js';
 import { joinRegions } from './joinRegions.js';
 import { mergeStackedRegions } from './mergeStackedRegions.js';
 import { planClusters, stackClusters, getRegionWorlds, encodeStackConfig, decodeStackConfig } from './manualStack.js';
@@ -96,6 +97,28 @@ function buildBoxFillMesh(gl, min, max, color) {
     Quad.fromPoints(P(x2, y1, z1), P(x2, y1, z2), P(x2, y2, z2), P(x2, y2, z1)), // +X face
     Quad.fromPoints(P(x1, y1, z1), P(x2, y1, z1), P(x2, y1, z2), P(x1, y1, z2)), // -Y face
     Quad.fromPoints(P(x1, y2, z1), P(x1, y2, z2), P(x2, y2, z2), P(x2, y2, z1)), // +Y face
+  ].map(q => q.setColor(color));
+  return new Mesh(quads, []).rebuild(gl, { pos: true, color: true });
+}
+
+// Builds an arrow (shaft + pyramid head) from `from` to `to`, two points that
+// differ along `axis` only.
+function buildArrowMesh(gl, from, to, axis, color) {
+  const dir = Math.sign(to[axis] - from[axis]);
+  const length = Math.abs(to[axis] - from[axis]);
+  const head = Math.min(length / 2, 3), r = Math.min(0.35, length / 10), headR = head * 0.45;
+  const [u, v] = [0, 1, 2].filter(i => i !== axis);
+  const point = (along, du, dv) => {
+    const p = [...from];
+    p[axis] += along * dir; p[u] += du; p[v] += dv;
+    return new Vector(...p);
+  };
+  const ring = (along, s) => [[-s, -s], [s, -s], [s, s], [-s, s]].map(([a, b]) => point(along, a, b));
+  const sides = (a, b) => a.map((p, i) => Quad.fromPoints(p, a[(i + 1) % 4], b[(i + 1) % 4], b[i]));
+  const neck = length - head;
+  const quads = [
+    Quad.fromPoints(...ring(0, r)), ...sides(ring(0, r), ring(neck, r)),
+    Quad.fromPoints(...ring(neck, headR)), ...sides(ring(neck, headR), ring(length, 0)),
   ].map(q => q.setColor(color));
   return new Mesh(quads, []).rebuild(gl, { pos: true, color: true });
 }
@@ -398,6 +421,8 @@ async function init() {
     cloneGuiOpen = false,
     // Names picked so far while merging regions ("M"), null when not merging.
     mergePick = null, mergeMeshes = [],
+    // Open auto-detect suggestion ({ regions, flip, suggestion }) and its 3D preview.
+    autoDetect = null, autoMeshes = [], autoArrows = [],
     // Redstone simulation (src/eng via src/sim) for the structure on screen,
     // and the Regions compound it was built from.
     simBridge = null, currentRegions = null,
@@ -1222,6 +1247,7 @@ async function init() {
   // stacks when at least one cluster is complete, otherwise shows the plain
   // structure (only re-rendering if a stacked result is on screen).
   async function clustersChanged() {
+    closeAutoDetect();
     renderClusterList();
     updateManualStatus();
     if (!originalBuffer) return;
@@ -1231,6 +1257,85 @@ async function init() {
     }
     if (clusters.length) syncConfigToUrl(); else clearConfigFromUrl();
     if (lastStackedNbt) await renderStructure(parseOriginal());
+  }
+
+  // ── Auto-detect ──────────────────────────────────────────────────────────────
+  // Suggests clusters for the original file (see autoStack.js) and previews
+  // them; nothing changes until Apply.
+  async function startAutoDetect() {
+    if (!originalBuffer) return;
+    if (hasUnsavedRegionEdits) {
+      alert('Save the region edits first: auto-detect works on the saved layout.');
+      return;
+    }
+    // The suggestion is about the unstacked file, so that is what it shows on.
+    if (lastStackedNbt) await renderStructure(parseOriginal());
+    stopMergePick();
+    if (selectedRegionName) selectRegion(null);
+    try {
+      autoDetect = { regions: analyzeRegions(parseOriginal()), flip: false };
+      updateAutoDetect();
+    } catch (err) {
+      console.error(err);
+      closeAutoDetect();
+      alert(`Auto-detect failed: ${err.message}`);
+    }
+  }
+
+  function updateAutoDetect() {
+    const s = suggestStacking(autoDetect.regions, parseOriginal, { flip: autoDetect.flip });
+    autoDetect.suggestion = s;
+
+    document.getElementById('auto-detect-summary').textContent = s.found
+      ? describeSuggestion(s)
+      : 'No repeating pattern found. Tag regions by hand.';
+    document.getElementById('auto-detect-arms').innerHTML = s.arms.map(a =>
+      `<li><b class="t-step">${esc(a.steps.join(' + '))}</b> → <b class="t-cap">${esc(a.caps.join(' + '))}</b> · stride ${a.stride} · ${a.dir > 0 ? '+' : '−'}${a.axis.toUpperCase()}</li>`).join('');
+    const notes = [
+      ...s.problems.map(text => ['problem', `✕ ${text}`]),
+      ...s.warnings.map(text => ['', `⚠ ${text}`]),
+      ...(s.ok && clusters.length ? [['', 'Applying replaces the current clusters.']] : []),
+    ];
+    document.getElementById('auto-detect-notes').innerHTML = notes.map(([cls, text]) => `<li class="${cls}">${esc(text)}</li>`).join('');
+    document.getElementById('auto-detect-apply').hidden = !s.ok;
+    document.getElementById('auto-detect-flip').hidden = !s.canFlip;
+    document.getElementById('auto-detect-panel').hidden = false;
+
+    const bounds = currentBuilder.getRegionBoundsLocal();
+    autoMeshes = [];
+    autoArrows = [];
+    for (const a of s.arms) {
+      for (const [names, color] of [[a.steps, STEP_COLOR], [a.caps, CAP_COLOR]]) {
+        for (const b of names.map(n => bounds[n])) autoMeshes.push(buildBoxFillMesh(gl, b.min, b.max.map(v => v + 1), color));
+      }
+      // From the middle of the Step to past the Cap.
+      const axis = 'xyz'.indexOf(a.axis);
+      const steps = a.steps.map(n => bounds[n]), caps = a.caps.map(n => bounds[n]);
+      const from = [0, 1, 2].map(i =>
+        (Math.min(...steps.map(b => b.min[i])) + Math.max(...steps.map(b => b.max[i])) + 1) / 2);
+      const to = [...from];
+      to[axis] = a.dir > 0 ? Math.max(...caps.map(b => b.max[axis])) + 5 : Math.min(...caps.map(b => b.min[axis])) - 4;
+      autoArrows.push(buildArrowMesh(gl, from, to, axis, [1, 0.85, 0.1]));
+    }
+    currentCamera?.redraw();
+  }
+
+  function closeAutoDetect() {
+    autoDetect = null;
+    autoMeshes = [];
+    autoArrows = [];
+    document.getElementById('auto-detect-panel').hidden = true;
+    currentCamera?.redraw();
+  }
+
+  async function applyAutoDetect() {
+    if (!autoDetect?.suggestion.ok) return;
+    clusters = autoDetect.suggestion.clusters;
+    activeCluster = 0;
+    document.getElementById('stack-count').value = 1;
+    document.getElementById('cluster-gap').value = 0;
+    document.getElementById('stack-add-cycles').checked = true;
+    await clustersChanged();
   }
 
   // Paints every cluster region in the 3D view by role: Region red, Step
@@ -1398,7 +1503,7 @@ async function init() {
     }
 
     syncConfigToUrl();
-    const config = encodeStackConfig(clusters, readCycles(), readClusterGap(), readAddCycles());
+    const config = encodeStackConfig(clusters, readCycles(), readClusterGap(), readAddCycles(), Object.keys(getOriginalRegionWorlds()));
 
     const copy = navigator.clipboard?.writeText(config) ?? Promise.reject();
     copy.then(() => {
@@ -1415,7 +1520,7 @@ async function init() {
   // when this returns false.
   async function restoreManualConfigFromUrl() {
     const configParam = new URLSearchParams(window.location.search).get('config');
-    const decoded = configParam ? decodeStackConfig(configParam) : null;
+    const decoded = configParam ? decodeStackConfig(configParam, Object.keys(getOriginalRegionWorlds())) : null;
     if (configParam && !decoded) {
       console.warn('Failed to parse manual stacking config from URL; showing the plain structure.');
       // A broken link must not leave the stacking layout with nothing to stack.
@@ -1442,7 +1547,7 @@ async function init() {
   function syncConfigToUrl() {
     if (!clusters.length) return;
 
-    const config = encodeStackConfig(clusters, readCycles(), readClusterGap(), readAddCycles());
+    const config = encodeStackConfig(clusters, readCycles(), readClusterGap(), readAddCycles(), Object.keys(getOriginalRegionWorlds()));
 
     const url = new URL(window.location.href);
     url.searchParams.set('config', config);
@@ -1603,6 +1708,7 @@ async function init() {
     selectionMesh = null;
     updateSelectionHud(null);
     if (mergePick) refreshMergePick();
+    closeAutoDetect();
 
     currentCamera = new InteractiveCanvas(canvas, view => {
       renderer.setFocus(currentCamera ? currentCamera.center : center);
@@ -1666,11 +1772,15 @@ async function init() {
         markerMeshes.forEach(m => renderer.drawMesh(m, { pos: true, color: true }));
         gl.enable(gl.CULL_FACE);
       }
-      if (mergeMeshes.length) {
+      if (mergeMeshes.length || autoMeshes.length) {
         renderer.setShader(selectionShaderProgram);
         renderer.prepareDraw(view);
         gl.disable(gl.CULL_FACE);
-        mergeMeshes.forEach(m => renderer.drawMesh(m, { pos: true, color: true }));
+        [...mergeMeshes, ...autoMeshes].forEach(m => renderer.drawMesh(m, { pos: true, color: true }));
+        // Arrows show through the blocks around them.
+        gl.disable(gl.DEPTH_TEST);
+        autoArrows.forEach(m => renderer.drawMesh(m, { pos: true, color: true }));
+        gl.enable(gl.DEPTH_TEST);
         gl.enable(gl.CULL_FACE);
       }
       if (selectionMesh) {
@@ -1947,6 +2057,13 @@ async function init() {
     activeCluster = clusters.length - 1;
     renderClusterList();
     updateManualStatus();
+  });
+  document.getElementById('auto-detect').addEventListener('click', e => { e.currentTarget.blur(); startAutoDetect(); });
+  document.getElementById('auto-detect-apply').addEventListener('click', () => applyAutoDetect());
+  document.getElementById('auto-detect-flip').addEventListener('click', () => { autoDetect.flip = !autoDetect.flip; updateAutoDetect(); });
+  document.getElementById('auto-detect-cancel').addEventListener('click', async () => {
+    closeAutoDetect();
+    if (hasStackableCluster()) await applyManualStack(); // back to the stacked view
   });
   document.getElementById('manual-clear-configs').addEventListener('click', async () => {
     clusters = [];
@@ -2386,6 +2503,7 @@ async function init() {
     selectionMesh = null;
     markerMeshes = [];
     stopMergePick();
+    closeAutoDetect();
     sizeEditable = [];
     updateSelectionHud(null);
     clusters = [];
