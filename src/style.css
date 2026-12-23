@@ -1059,6 +1059,12 @@ button:disabled {
 }
 .hud-btn.step { background: var(--step-color); }
 .hud-btn.cap  { background: var(--cap-color); }
+.hud-btn.merge { background: #f2a626; }
+.hud-btn.cancel { background: #b9bcc4; }
+/* Centred: the open sidebar covers the bottom left corner. */
+.merge-hud { left: 50%; translate: -50% 0; max-width: 360px; }
+.merge-hud .selection-hud-name { max-height: 6em; overflow-y: auto; }
+.merge-hud-warning { margin-top: 5px; font-size: 11px; color: #f2a626; }
 .hud-btn:hover { color: #0d0e10; filter: brightness(1.15); box-shadow: none; }
 
 /* ================= MATERIALS DIALOG ================= */

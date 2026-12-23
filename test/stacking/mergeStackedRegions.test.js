@@ -1,49 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bitsForPalette, create3DBlocks, readPackedId } from '../../src/region.js';
-
-// The page gets deepslate from a CDN; these stand in for the tags used here.
-class Num { constructor(v) { this.value = v; } toJson() { return this.value; } }
-class List {
-  constructor(items) { this.items = items; }
-  get length() { return this.items.length; }
-  get(i) { return this.items[i]; }
-  map(fn) { return this.items.map(fn); }
-}
-class LongArray extends List { constructor(items) { super(items.map(v => ({ value: v }))); } }
-class Compound {
-  constructor() { this.m = new Map(); }
-  keys() { return this.m.keys(); }
-  has(k) { return this.m.has(k); }
-  get(k) { return this.m.get(k); }
-  set(k, v) { this.m.set(k, v); return this; }
-}
-class File { constructor(name, root) { this.name = name; this.root = root; } }
-globalThis.deepslate = { NbtCompound: Compound, NbtList: List, NbtLongArray: LongArray, NbtString: Num, NbtFile: File };
+import { create3DBlocks, readPackedId } from '../../src/region.js';
+import { Num, List, compound, region, file } from './fakeNbt.js';
 
 const { mergeStackedRegions } = await import('../../src/mergeStackedRegions.js');
-
-const compound = obj => Object.entries(obj).reduce((c, [k, v]) => c.set(k, v), new Compound());
-const vec = v => compound({ x: new Num(v[0]), y: new Num(v[1]), z: new Num(v[2]) });
-
-// `ids` in x, then z, then y order.
-function region(pos, size, names, ids, extra = {}) {
-  const nbits = bitsForPalette(names.length);
-  let bits = 0n;
-  ids.forEach((id, i) => { bits |= BigInt(id) << BigInt(i * nbits); });
-  const longs = [];
-  for (let i = 0; i < Math.ceil(ids.length * nbits / 64); i++) {
-    longs.push([1n, 0n].map(half => Number(BigInt.asIntN(32, bits >> (BigInt(i) * 64n + half * 32n)))));
-  }
-  return compound({
-    Position: vec(pos), Size: vec(size),
-    BlockStatePalette: new List(names.map(n => compound({ Name: new Num(n) }))),
-    BlockStates: new LongArray(longs), ...extra,
-  });
-}
-const file = regions => new File('', compound({
-  Metadata: compound({ RegionCount: new Num(1) }), Regions: compound(regions),
-}));
+const { joinRegions } = await import('../../src/joinRegions.js');
 
 // Every block of the file by world position.
 function world(nbt) {
@@ -113,7 +74,7 @@ test('tile entities, ticks and entities keep their world position', () => {
     const make = x => region([x, 0, 0], [4 * sign, 1, 1], ['a'], [0, 0, 0, 0], {
       TileEntities: new List([compound({ x: new Num(1), y: new Num(0), z: new Num(0) })]),
       PendingBlockTicks: new List([compound({ x: new Num(2), y: new Num(0), z: new Num(0) })]),
-      Entities: new List([compound({ Pos: new List([0.5 * sign, 0, 0].map(v => new Num(v))), TileX: new Num(0) })]),
+      Entities: new List([compound({ Pos: new List([0.5 * sign, 0, 0].map(v => new Num(v))), TileX: new Num(0), TileY: new Num(0), TileZ: new Num(0) })]),
     });
     const src = file({ s: make(10), s_1: make(14) });
     const r = mergeStackedRegions(src, [{ axis: 'x', stride: 4, names: ['s', 's_1'] }]).root.get('Regions').get('s');
@@ -124,4 +85,20 @@ test('tile entities, ticks and entities keep their world position', () => {
     assert.deepEqual(r.get('Entities').map(t => pos + t.get('Pos').get(0).value), [10 + 0.5 * sign, 14 + 0.5 * sign]);
     assert.deepEqual(r.get('Entities').map(t => pos + t.get('TileX').value), [10, 14]);
   }
+});
+
+test('different regions join over their whole box; later blocks win, air does not', () => {
+  const te = (x, id) => new List([compound({ x: new Num(x), y: new Num(0), z: new Num(0), id: new Num(id) })]);
+  const a = region([0, 0, 0], [3, 1, 1], ['minecraft:air', 'a', 'b'], [1, 2, 1], { TileEntities: te(2, 'under') });
+  const b = region([3, 2, 1], [-3, -3, -2], ['c', 'minecraft:air', 'd', 'a', 'e'],
+    Array.from({ length: 18 }, (_, i) => (i === 0 ? 1 : i === 1 ? 2 : i % 5)), { TileEntities: te(1, 'top') });
+  const far = region([-4, 5, 6], [2, 1, 1], ['far'], [0, 0]);
+  const src = file({ a, b, far });
+  const out = joinRegions([a, b, far]);
+  assert.deepEqual(world(file({ out })), world(src));
+  assert.deepEqual(['x', 'y', 'z'].map(k => out.get('Position').get(k).value), [-4, 0, 0]);
+  assert.deepEqual(['x', 'y', 'z'].map(k => out.get('Size').get(k).value), [8, 6, 7]);
+  // b's block replaced the one under a's tile entity
+  assert.deepEqual(out.get('TileEntities').map(t => t.get('id').value), ['top']);
+  assert.throws(() => joinRegions([a, region([1e6, 1000, 0], [1, 1, 1], ['a'], [0])]), /too big/);
 });

@@ -15,6 +15,7 @@ const { Mesh, Quad, Vertex, Vector, ShaderProgram } = deepslate;
 const { mat4: mat4Pick, vec4: vec4Pick } = glMatrix;
 import { localToWorld, nbtNum, cloneRegionWithPosition } from './validate.js';
 import { mergeLitematics } from './mergeLitematic.js';
+import { joinRegions } from './joinRegions.js';
 import { mergeStackedRegions } from './mergeStackedRegions.js';
 import { planClusters, stackClusters, getRegionWorlds, encodeStackConfig, decodeStackConfig } from './manualStack.js';
 
@@ -395,6 +396,8 @@ async function init() {
     // GUI element's own visibility so the keydown handler can toggle it
     // without querying the DOM every keystroke.
     cloneGuiOpen = false,
+    // Names picked so far while merging regions ("M"), null when not merging.
+    mergePick = null, mergeMeshes = [],
     // Redstone simulation (src/eng via src/sim) for the structure on screen,
     // and the Regions compound it was built from.
     simBridge = null, currentRegions = null,
@@ -563,7 +566,7 @@ async function init() {
     const builder = new StructureBuilder(w, h, d);
     await buildAndRender(builder, regions, w, h, d);
 
-    if (stillSelected) selectRegion(stillSelected);
+    if (stillSelected && !mergePick) selectRegion(stillSelected);
   }
 
   function moveSelectedRegion(dx, dy, dz) {
@@ -664,6 +667,79 @@ async function init() {
 
     closeCloneGui();
     selectedRegionName = newName; // rerenderCurrentRegions re-selects whatever this points at
+    rerenderCurrentRegions();
+  }
+
+  // ── Region merging ("M") ─────────────────────────────────────────────────────
+  // M starts picking (with the selected region already in), clicks add or
+  // remove regions, and M / Enter joins them. Like the other edits it changes
+  // only what is on screen until "Save Region Edits".
+  function startMergePick() {
+    if (!currentActiveRoot || !currentBuilder || simBridge || uiMode === 'viewer') return;
+    const first = selectedRegionName;
+    if (first) selectRegion(null);
+    mergePick = first ? [first] : [];
+    refreshMergePick();
+  }
+
+  function stopMergePick() {
+    if (!mergePick) return;
+    mergePick = null;
+    refreshMergePick();
+  }
+
+  function toggleMergePick(name) {
+    if (!name) return;
+    mergePick = mergePick.includes(name) ? mergePick.filter(n => n !== name) : [...mergePick, name];
+    refreshMergePick();
+  }
+
+  // Updates the merge HUD and the highlight of the picked regions.
+  function refreshMergePick() {
+    const bounds = currentBuilder?.getRegionBoundsLocal() ?? {};
+    if (mergePick) mergePick = mergePick.filter(n => bounds[n]);
+    const picked = (mergePick ?? []).map(n => bounds[n]);
+    mergeMeshes = picked.map(b => buildBoxFillMesh(gl, b.min, b.max.map(v => v + 1), [0.95, 0.65, 0.15]));
+    document.getElementById('merge-hud').classList.toggle('hidden', !mergePick);
+
+    if (mergePick) {
+      document.getElementById('merge-hud-names').textContent = picked.length
+        ? `${picked.length} picked: ${mergePick.join(', ')}`
+        : 'Click the regions to merge';
+      document.getElementById('merge-confirm').disabled = picked.length < 2;
+
+      // The merged region is a box, so it can end up over regions left out.
+      const covered = picked.length < 2 ? [] : Object.keys(bounds).filter(n => !mergePick.includes(n) &&
+        [0, 1, 2].every(i => bounds[n].min[i] <= Math.max(...picked.map(b => b.max[i])) &&
+          bounds[n].max[i] >= Math.min(...picked.map(b => b.min[i]))));
+      const warning = document.getElementById('merge-hud-warning');
+      warning.hidden = !covered.length;
+      warning.textContent = `The merged box also covers ${covered.length > 3 ? `${covered.length} other regions` : covered.join(', ')}`;
+    }
+    currentCamera?.redraw();
+  }
+
+  function performMerge() {
+    if (!mergePick || mergePick.length < 2) return;
+    const regions = currentActiveRoot.get("Regions");
+    const keep = mergePick[0]; // the first one picked gives the name
+    // File order, so overlapping blocks end up as they are drawn now.
+    const names = [...regions.keys()].filter(n => mergePick.includes(n));
+    let joined;
+    try {
+      joined = joinRegions(names.map(n => regions.get(n)));
+    } catch (err) {
+      console.error(err);
+      alert(`Could not merge the regions: ${err.message}`);
+      return;
+    }
+    stopMergePick();
+    names.filter(n => n !== keep).forEach(n => regions.delete(n));
+    regions.set(keep, joined);
+    recomputeEnclosingSize(currentActiveRoot);
+    hasUnsavedRegionEdits = true;
+    updateSaveEditsButton();
+    selectedRegionName = keep; // rerenderCurrentRegions re-selects it
     rerenderCurrentRegions();
   }
 
@@ -1522,6 +1598,7 @@ async function init() {
     selectedRegionName = null;
     selectionMesh = null;
     updateSelectionHud(null);
+    if (mergePick) refreshMergePick();
 
     currentCamera = new InteractiveCanvas(canvas, view => {
       renderer.setFocus(currentCamera ? currentCamera.center : center);
@@ -1585,6 +1662,13 @@ async function init() {
         markerMeshes.forEach(m => renderer.drawMesh(m, { pos: true, color: true }));
         gl.enable(gl.CULL_FACE);
       }
+      if (mergeMeshes.length) {
+        renderer.setShader(selectionShaderProgram);
+        renderer.prepareDraw(view);
+        gl.disable(gl.CULL_FACE);
+        mergeMeshes.forEach(m => renderer.drawMesh(m, { pos: true, color: true }));
+        gl.enable(gl.CULL_FACE);
+      }
       if (selectionMesh) {
         // Translucent gray fill over the selected region's faces. Cull face
         // is disabled for this draw so both sides of each box face render.
@@ -1601,10 +1685,11 @@ async function init() {
       if (simBridge) { simClick(clientX, clientY, viewMatrix); return; }
       // Region selection by click is opt-in (View > Select regions by clicking),
       // so ordinary clicks don't keep selecting (e.g. the only region).
-      if (!document.getElementById('toggle-region-select')?.checked) return;
+      // Merging always picks.
+      if (!mergePick && !document.getElementById('toggle-region-select')?.checked) return;
       const boundsByRegion = currentBuilder.getRegionBoundsLocal();
       const regionName = pickRegionAt(canvas, clientX, clientY, viewMatrix, getActiveProjMatrix(), boundsByRegion);
-      selectRegion(regionName);
+      if (mergePick) toggleMergePick(regionName); else selectRegion(regionName);
     });
 
     // Rotation isn't a constructor param, so restore it post-construction.
@@ -1783,6 +1868,18 @@ async function init() {
       }
       return;
     }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (mergePick && e.key === 'Escape') { e.preventDefault(); stopMergePick(); return; }
+      if (e.key === 'm' || e.key === 'M' || (mergePick && e.key === 'Enter')) {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (!mergePick) startMergePick();
+        else if (mergePick.length > 1) performMerge();
+        else if (e.key !== 'Enter') stopMergePick();
+        return;
+      }
+    }
+
     // Layer mode: Page Up / ] next layer, Page Down / [ previous,
     // Home / End first / last, Esc leaves (when no region is selected).
     if (tutorial.active) {
@@ -1859,6 +1956,8 @@ async function init() {
 
   document.getElementById('clone-confirm').addEventListener('click', () => performClone());
   document.getElementById('clone-cancel').addEventListener('click', () => closeCloneGui());
+  document.getElementById('merge-confirm').addEventListener('click', e => { e.currentTarget.blur(); performMerge(); });
+  document.getElementById('merge-cancel').addEventListener('click', e => { e.currentTarget.blur(); stopMergePick(); });
 
   // ── Redstone simulation ────────────────────────────────────────────────────
   const simEls = {
@@ -1932,6 +2031,7 @@ async function init() {
       if (!simEls.enable.checked || bridge.builder !== currentBuilder) { bridge.dispose(); return; }
       simBridge = bridge;
       if (selectedRegionName) selectRegion(null); // clicks now use blocks, not regions
+      stopMergePick();
       // For headless drivers and the console, like window.mevRenderer.
       window.mevSim = simBridge;
       simBridge.setTps(Number(simEls.tps.value) || 20);
@@ -2281,6 +2381,7 @@ async function init() {
     selectedRegionName = null;
     selectionMesh = null;
     markerMeshes = [];
+    stopMergePick();
     sizeEditable = [];
     updateSelectionHud(null);
     clusters = [];
